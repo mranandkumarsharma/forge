@@ -1,0 +1,289 @@
+// Package api serves Forge's read-only local HTTP API and the web dashboard.
+//
+// Security (architecture.md section 9a):
+//   - listens on 127.0.0.1 only;
+//   - every /api request needs the per-run token (X-Forge-Token header);
+//   - requests with an unexpected Host header are rejected (DNS rebinding);
+//   - GET and HEAD only; no CORS headers; strict Content-Security-Policy.
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/mranandkumarsharma/forge/internal/live"
+	"github.com/mranandkumarsharma/forge/internal/output"
+	"github.com/mranandkumarsharma/forge/internal/report"
+	"github.com/mranandkumarsharma/forge/internal/store"
+	"github.com/mranandkumarsharma/forge/internal/webui"
+)
+
+// TokenHeader carries the session token on API requests.
+const TokenHeader = "X-Forge-Token"
+
+// NewToken returns a random 256-bit token.
+func NewToken() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// Server is the dashboard HTTP server.
+type Server struct {
+	Live    *live.Service
+	Store   *store.Store
+	Token   string
+	Version string
+
+	port int // set by Listen; used for Host validation
+}
+
+// Listen binds 127.0.0.1:port (0 picks a free port).
+func (s *Server) Listen(port int) (net.Listener, error) {
+	ln, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		return nil, err
+	}
+	s.port = ln.Addr().(*net.TCPAddr).Port
+	return ln, nil
+}
+
+// Port is the bound port.
+func (s *Server) Port() int { return s.port }
+
+// Serve runs until ctx is cancelled.
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	srv := &http.Server{
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		WriteTimeout:      90 * time.Second, // a cold collection can take a few seconds
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+	}
+	errc := make(chan error, 1)
+	go func() { errc <- srv.Serve(ln) }()
+	select {
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return srv.Shutdown(shutdown)
+	case err := <-errc:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	}
+}
+
+// Handler returns the full handler with security checks applied.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/status", s.status)
+	mux.HandleFunc("GET /api/v1/inspect", s.live(func(r *http.Request, res live.Result) (string, any, error) {
+		top, err := intParam(r, "top", 10, 1, 1000)
+		return "inspect", report.BuildInspect(res.Snap, &res.Graph, res.SnapshotID, top), err
+	}))
+	mux.HandleFunc("GET /api/v1/processes", s.live(func(r *http.Request, res live.Result) (string, any, error) {
+		return "processes", report.BuildProcesses(res.Snap, res.Graph, res.SnapshotID), nil
+	}))
+	mux.HandleFunc("GET /api/v1/ports", s.live(func(r *http.Request, res live.Result) (string, any, error) {
+		port, err := intParam(r, "port", 0, 0, 65535)
+		return "ports", report.BuildPorts(res.Snap, &res.Graph, res.SnapshotID, r.URL.Query().Get("udp") == "1", port), err
+	}))
+	mux.HandleFunc("GET /api/v1/docker", s.live(func(r *http.Request, res live.Result) (string, any, error) {
+		return "docker", report.BuildDocker(res.Snap, res.SnapshotID), nil
+	}))
+	mux.HandleFunc("GET /api/v1/disk", s.live(func(r *http.Request, res live.Result) (string, any, error) {
+		return "disk", report.BuildDisk(res.Snap, res.SnapshotID), nil
+	}))
+	mux.HandleFunc("GET /api/v1/projects", s.live(func(r *http.Request, res live.Result) (string, any, error) {
+		return "projects", report.BuildProjects(res.Snap, res.Graph, res.SnapshotID, s.Live.Config.Projects.Roots, r.URL.Query().Get("active") == "1"), nil
+	}))
+	mux.HandleFunc("GET /api/v1/health", s.live(func(r *http.Request, res live.Result) (string, any, error) {
+		return "health", report.BuildHealth(res.Snap, res.SnapshotID, s.Live.Config), nil
+	}))
+	mux.HandleFunc("GET /api/v1/findings/{id}", s.finding)
+	mux.HandleFunc("GET /api/v1/history", s.history)
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "no such endpoint")
+	})
+	mux.Handle("/", s.static())
+	return s.secure(mux)
+}
+
+// secure applies the checks every request must pass.
+func (s *Server) secure(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Content-Security-Policy", "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+
+		if !s.allowedHost(r.Host) {
+			writeError(w, http.StatusForbidden, "unexpected Host header")
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			h.Set("Allow", "GET, HEAD")
+			writeError(w, http.StatusMethodNotAllowed, "read-only API: GET only")
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			h.Set("Cache-Control", "no-store")
+			got := r.Header.Get(TokenHeader)
+			if got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(s.Token)) != 1 {
+				writeError(w, http.StatusUnauthorized, "missing or wrong "+TokenHeader)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// allowedHost accepts only the loopback names for the bound port, which
+// defeats DNS-rebinding attacks from web pages.
+func (s *Server) allowedHost(host string) bool {
+	p := strconv.Itoa(s.port)
+	return host == "127.0.0.1:"+p || host == "localhost:"+p
+}
+
+func (s *Server) static() http.Handler {
+	files, built := webui.FS()
+	if !built {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, webui.NotBuilt)
+		})
+	}
+	fileServer := http.FileServer(http.FS(files))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Single-page app: unknown paths serve index.html.
+		if _, err := fs.Stat(files, strings.TrimPrefix(r.URL.Path, "/")); err != nil || r.URL.Path == "/" {
+			r = r.Clone(r.Context())
+			r.URL.Path = "/"
+		}
+		fileServer.ServeHTTP(w, r)
+	})
+}
+
+type liveView func(r *http.Request, res live.Result) (command string, doc any, err error)
+
+func (s *Server) live(view liveView) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		res, err := s.Live.Current(r.Context())
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "collection failed: "+err.Error())
+			return
+		}
+		cmd, doc, err := view(r, res)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeDoc(w, cmd, doc)
+	}
+}
+
+// Status describes the running dashboard.
+type Status struct {
+	Version         string `json:"version"`
+	MinIntervalMS   int64  `json:"min_interval_ms"`
+	PersistEveryMS  int64  `json:"persist_every_ms"`
+	ExpectationsSet int    `json:"expectations_configured"`
+}
+
+func (s *Server) status(w http.ResponseWriter, r *http.Request) {
+	writeDoc(w, "status", Status{Version: s.Version, MinIntervalMS: s.Live.MinInterval.Milliseconds(),
+		PersistEveryMS: s.Live.PersistEvery.Milliseconds(), ExpectationsSet: len(s.Live.Config.Expectations)})
+}
+
+func (s *Server) finding(w http.ResponseWriter, r *http.Request) {
+	id, err := s.Store.ResolveFindingID(r.Context(), r.PathValue("id"))
+	if err == nil {
+		var f store.StoredFinding
+		if f, err = s.Store.LatestFinding(r.Context(), id); err == nil {
+			writeDoc(w, "explain", f)
+			return
+		}
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeError(w, http.StatusBadRequest, err.Error())
+}
+
+func (s *Server) history(w http.ResponseWriter, r *http.Request) {
+	since := 24 * time.Hour
+	if v := r.URL.Query().Get("since"); v != "" {
+		d, err := ParseSince(v)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		since = d
+	}
+	now := time.Now()
+	h, err := s.Store.History(r.Context(), now.Add(-since), now)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeDoc(w, "history", h)
+}
+
+// ParseSince accepts Go durations plus a day suffix: 90m, 24h, 7d.
+func ParseSince(s string) (time.Duration, error) {
+	if d, ok := strings.CutSuffix(s, "d"); ok {
+		n, err := strconv.Atoi(d)
+		if err != nil || n <= 0 {
+			return 0, fmt.Errorf("invalid duration %q", s)
+		}
+		return time.Duration(n) * 24 * time.Hour, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("invalid duration %q (examples: 90m, 24h, 7d)", s)
+	}
+	return d, nil
+}
+
+func intParam(r *http.Request, name string, def, lo, hi int) (int, error) {
+	v := r.URL.Query().Get(name)
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < lo || n > hi {
+		return 0, fmt.Errorf("%s must be an integer from %d to %d", name, lo, hi)
+	}
+	return n, nil
+}
+
+func writeDoc(w http.ResponseWriter, command string, doc any) {
+	w.Header().Set("Content-Type", "application/json")
+	if err := output.JSON(w, command, doc); err != nil {
+		// Headers are sent; nothing more can be reported to the client.
+		return
+	}
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}

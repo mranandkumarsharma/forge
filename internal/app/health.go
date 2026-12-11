@@ -34,7 +34,7 @@ func runHealth(ctx context.Context, env *Env, args []string) int {
 	}
 	defer s.close()
 
-	a, err := engine.Analyze(ctx, s.cfg, s.store, "health", false)
+	a, err := engine.Analyze(ctx, s.cfg, s.store, "health", engine.Options{})
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "forge health:", err)
 		return ExitFailure

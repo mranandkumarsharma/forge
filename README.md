@@ -4,7 +4,7 @@ Local, read-only observability for your macOS developer environment: what is
 running, which project owns it, what is using your resources, and why a local
 service is unhealthy.
 
-Status: week 3 (correlation and diagnosis). See `product_definition.md`, `architecture.md`,
+Status: week 4 (history and local API). JSON format: `docs/json-contract.md`. See `product_definition.md`, `architecture.md`,
 and `docs/platform-notes.md`.
 
 ## Build
@@ -33,9 +33,9 @@ put both somewhere else, for example for tests or demos.
 | `forge projects [--active] [--json]` | done (shows linked processes, ports, containers) |
 | `forge health [--json]` | done |
 | `forge explain <id> [--json]` | done (accepts the short ID after the colon) |
-| `forge history` | week 4 |
+| `forge history [--since 24h\|7d] [--json]` | done |
 | `forge top` (live terminal dashboard) | week 5 |
-| `forge dashboard` (local web dashboard) | week 5 |
+| `forge dashboard [--port N] [--no-open]` | API done; web frontend week 5 |
 
 Exit codes: `0` success, `1` failure, `2` usage error, `3` `forge health` found warnings or errors.
 

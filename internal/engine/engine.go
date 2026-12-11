@@ -147,16 +147,32 @@ func FullPlan(cfg config.Config, cpu bool) Plan {
 		Dirs: dirs, Projects: ProjectOptions(cfg)}
 }
 
+// Options tune Analyze.
+type Options struct {
+	CPU bool // sample CPU (adds CPUSample latency)
+	// ReuseDirs, if non-nil, replaces measuring monitored directories with
+	// these earlier results. Directory walks are the most expensive
+	// collection, so live views measure them only occasionally.
+	ReuseDirs []domain.DirUsage
+}
+
 // Analyze collects everything, correlates, and evaluates rules. Findings
 // and relationships are attached to the snapshot; the caller saves it.
-// prior provides previous directory measurements (nil store: none).
-func Analyze(ctx context.Context, cfg config.Config, st *store.Store, command string, cpu bool) (Analysis, error) {
-	p := FullPlan(cfg, cpu)
+// st provides previous directory measurements; it may be nil.
+func Analyze(ctx context.Context, cfg config.Config, st *store.Store, command string, o Options) (Analysis, error) {
+	p := FullPlan(cfg, o.CPU)
+	monitored := p.Dirs
+	if o.ReuseDirs != nil {
+		p.Dirs = nil
+	}
 	snap := Gather(ctx, command, p)
+	if o.ReuseDirs != nil {
+		snap.Dirs = o.ReuseDirs
+	}
 
 	prior := map[string]rules.PriorDir{}
-	if len(p.Dirs) > 0 && st != nil {
-		usage, at, err := st.PriorDirUsage(ctx, p.Dirs, snap.TakenAt)
+	if len(monitored) > 0 && st != nil {
+		usage, at, err := st.PriorDirUsage(ctx, monitored, snap.TakenAt)
 		if err != nil {
 			return Analysis{}, fmt.Errorf("reading previous measurements: %w", err)
 		}

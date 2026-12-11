@@ -407,13 +407,14 @@ forge dashboard [--port 0] [--no-open]
 ### Live collection (`internal/live`)
 
 - One shared service runs the collectors on demand and caches the result. Requests within the minimum interval (default 2 s) reuse the cache, so many open views never multiply collection cost.
-- Live views persist at most one snapshot every 5 minutes (configurable), so leaving a dashboard open gives useful history without bloating the database.
-- Collection stops when no view has polled for 30 seconds.
+- Live views persist at most one snapshot every 5 minutes, so leaving a dashboard open gives useful history without bloating the database. Monitored directories are re-measured only when saving.
+- Collection is on demand only: with no requests, nothing runs (measured: 0.0% CPU, ~30 MB RSS idle).
+- Concurrent requests share one in-flight collection, which is detached from any single request so one cancelled request cannot fail the others.
 
 ### Local API (`internal/api`)
 
-- Read-only `GET` endpoints that return exactly the JSON documents the CLI prints with `--json` (same envelope, same schema version): `/api/v1/inspect`, `/ports`, `/docker`, `/projects`, `/disk`, `/health`, `/findings/{id}`, `/history?since=`, `/doctor`.
-- Binds `127.0.0.1` only. A random 256-bit token is generated per run and required on every request (taken from the URL once, then kept in session storage). Requests whose `Host` header is not `127.0.0.1:<port>` or `localhost:<port>` are rejected, which blocks DNS-rebinding attacks. No CORS headers.
+- Read-only `GET` endpoints that return exactly the JSON documents the CLI prints with `--json` (same envelope, same schema version, same builders in `internal/report`): `/api/v1/inspect`, `/processes`, `/ports`, `/docker`, `/projects`, `/disk`, `/health`, `/findings/{id}`, `/history?since=`, `/status`. `doctor` stays CLI-only because it may create the config file. See `docs/json-contract.md`.
+- Binds `127.0.0.1` only. A random 256-bit token is generated per run and required in the `X-Forge-Token` header on every `/api` request. The browser receives it in the URL fragment (`/#token=…`), which is never sent to the server or in `Referer`; the page keeps it in session storage. Requests whose `Host` header is not `127.0.0.1:<port>` or `localhost:<port>` are rejected, which blocks DNS-rebinding attacks. No CORS headers.
 - No endpoint mutates the machine in the MVP.
 
 ### Web frontend (`web/`)

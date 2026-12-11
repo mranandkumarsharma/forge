@@ -4,10 +4,9 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"strconv"
-	"strings"
 	"time"
 
+	"github.com/mranandkumarsharma/forge/internal/api"
 	"github.com/mranandkumarsharma/forge/internal/output"
 	"github.com/mranandkumarsharma/forge/internal/platform"
 	"github.com/mranandkumarsharma/forge/internal/store"
@@ -17,22 +16,6 @@ func init() {
 	commands["history"] = command{"Show what changed over a time window: forge history --since 24h", runHistory}
 }
 
-// parseSince accepts Go durations plus a day suffix: 90m, 24h, 7d.
-func parseSince(s string) (time.Duration, error) {
-	if d, ok := strings.CutSuffix(s, "d"); ok {
-		n, err := strconv.Atoi(d)
-		if err != nil || n <= 0 {
-			return 0, fmt.Errorf("invalid duration %q", s)
-		}
-		return time.Duration(n) * 24 * time.Hour, nil
-	}
-	d, err := time.ParseDuration(s)
-	if err != nil || d <= 0 {
-		return 0, fmt.Errorf("invalid duration %q (examples: 90m, 24h, 7d)", s)
-	}
-	return d, nil
-}
-
 func runHistory(ctx context.Context, env *Env, args []string) int {
 	fs := newFlags(env, "history")
 	asJSON := fs.Bool("json", false, "print JSON")
@@ -40,7 +23,7 @@ func runHistory(ctx context.Context, env *Env, args []string) int {
 	if code, ok := parse(fs, args); !ok {
 		return code
 	}
-	since, err := parseSince(*sinceFlag)
+	since, err := api.ParseSince(*sinceFlag)
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "forge history:", err)
 		return ExitUsage

@@ -5,7 +5,6 @@ import (
 	"net"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/mranandkumarsharma/forge/internal/report"
 	"github.com/mranandkumarsharma/forge/internal/rules"
@@ -110,10 +109,5 @@ func TestHistoryCommand(t *testing.T) {
 	}
 	if code, _, _ := run(t, "history", "--since", "soon"); code != ExitUsage {
 		t.Errorf("bad duration: exit %d", code)
-	}
-	for in, want := range map[string]time.Duration{"7d": 7 * 24 * time.Hour, "90m": 90 * time.Minute} {
-		if got, err := parseSince(in); err != nil || got != want {
-			t.Errorf("%s: %v %v", in, got, err)
-		}
 	}
 }

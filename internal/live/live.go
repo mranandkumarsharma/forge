@@ -1,0 +1,137 @@
+// Package live provides cached, rate-limited collection for long-running
+// views (forge top, the web dashboard). Many open views never multiply
+// collection cost: requests within MinInterval reuse the last result, and
+// concurrent requests share one in-flight collection.
+package live
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/mranandkumarsharma/forge/internal/config"
+	"github.com/mranandkumarsharma/forge/internal/engine"
+	"github.com/mranandkumarsharma/forge/internal/store"
+)
+
+// Result is one live collection.
+type Result struct {
+	engine.Analysis
+	// SnapshotID is the saved snapshot, or 0 if this result was not saved.
+	SnapshotID int64
+	// SavedID is the most recently saved snapshot (possibly older).
+	SavedID int64
+}
+
+// AnalyzeFunc matches engine.Analyze.
+type AnalyzeFunc func(ctx context.Context, cfg config.Config, st *store.Store, command string, o engine.Options) (engine.Analysis, error)
+
+// Service runs collections on demand.
+type Service struct {
+	Config       config.Config
+	Store        *store.Store // may be nil: nothing is persisted
+	MinInterval  time.Duration
+	PersistEvery time.Duration
+	Timeout      time.Duration // per collection
+	Command      string        // recorded on saved snapshots, e.g. "dashboard"
+
+	// Analyze runs one analysis; engine.Analyze by default. Tests replace it.
+	Analyze AnalyzeFunc
+
+	now func() time.Time
+
+	mu          sync.Mutex
+	cur         *Result
+	inflight    chan struct{} // closed when the running collection ends
+	lastErr     error
+	lastPersist time.Time
+	savedID     int64
+}
+
+// New returns a service with the defaults from the architecture: 2 s
+// minimum interval, a snapshot at most every 5 minutes.
+func New(cfg config.Config, st *store.Store, command string) *Service {
+	return &Service{Config: cfg, Store: st, Command: command,
+		MinInterval: 2 * time.Second, PersistEvery: 5 * time.Minute, Timeout: 60 * time.Second,
+		Analyze: engine.Analyze, now: time.Now}
+}
+
+// Current returns a result no older than MinInterval, collecting if needed.
+func (s *Service) Current(ctx context.Context) (Result, error) {
+	for {
+		s.mu.Lock()
+		if s.cur != nil && s.now().Sub(s.cur.Snap.TakenAt) < s.MinInterval {
+			r := *s.cur
+			s.mu.Unlock()
+			return r, nil
+		}
+		if s.inflight != nil {
+			wait := s.inflight
+			s.mu.Unlock()
+			select {
+			case <-wait:
+				s.mu.Lock()
+				r, err := s.cur, s.lastErr
+				s.mu.Unlock()
+				if err != nil {
+					return Result{}, err
+				}
+				if r != nil {
+					return *r, nil
+				}
+				continue
+			case <-ctx.Done():
+				return Result{}, ctx.Err()
+			}
+		}
+		done := make(chan struct{})
+		s.inflight = done
+		prev := s.cur
+		persist := s.Store != nil && s.now().Sub(s.lastPersist) >= s.PersistEvery
+		s.mu.Unlock()
+
+		r, err := s.collect(prev, persist)
+
+		s.mu.Lock()
+		s.inflight, s.lastErr = nil, err
+		if err == nil {
+			s.cur = &r
+		}
+		close(done)
+		s.mu.Unlock()
+		return r, err
+	}
+}
+
+// collect runs one analysis, detached from any single request's context so
+// that one cancelled request cannot fail the others waiting on it.
+func (s *Service) collect(prev *Result, persist bool) (Result, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), s.Timeout)
+	defer cancel()
+
+	opts := engine.Options{CPU: true}
+	if !persist && prev != nil {
+		opts.ReuseDirs = prev.Snap.Dirs // measure directories only when saving
+	}
+	a, err := s.Analyze(ctx, s.Config, s.Store, s.Command, opts)
+	if err != nil {
+		return Result{}, err
+	}
+	r := Result{Analysis: a}
+	if persist {
+		id, err := s.Store.SaveSnapshot(ctx, a.Snap)
+		if err != nil {
+			return Result{}, err
+		}
+		// Retention failure must not hide live data; it is retried next save.
+		_, _ = s.Store.ApplyRetention(ctx, engine.Retention(s.Config), s.now())
+		s.mu.Lock()
+		s.lastPersist, s.savedID = s.now(), id
+		s.mu.Unlock()
+		r.SnapshotID = id
+	}
+	s.mu.Lock()
+	r.SavedID = s.savedID
+	s.mu.Unlock()
+	return r, nil
+}
