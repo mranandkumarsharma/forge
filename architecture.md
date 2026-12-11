@@ -1,0 +1,467 @@
+# Forge — Architecture
+
+**Status:** Initial Technical Design  
+**Version:** 0.1  
+**Platform:** macOS-first, local-only  
+**Primary Language:** Go  
+**Supporting Language:** Python (only where useful)
+
+## 1. Overview
+
+Forge is a local developer environment observability and intelligence tool.
+
+It discovers processes, ports, Docker containers, projects, filesystem usage, and system resources. It correlates this information to help developers understand what is running, what is consuming resources, and why their local environment might be unhealthy.
+
+Forge is designed as a read-only observability tool initially. It must never modify the user's machine without explicit approval.
+
+## 2. Architectural Principles
+
+1. Local-first: Core functionality works without cloud infrastructure.
+2. Read-only by default: Discovery and diagnostics never modify the system.
+3. Evidence-based: Every finding must be backed by collected data.
+4. Lightweight: Forge must not become a significant source of CPU, memory, or disk usage.
+5. Fault-tolerant: Failure of one collector must not stop the others.
+6. Extensible: New collectors should be addable without rewriting the core.
+7. Explainable: Findings should explain what was observed and what remains uncertain.
+8. Privacy-first: No telemetry upload or secret collection.
+
+## 3. MVP Scope
+
+### In scope
+
+- Host resource monitoring.
+- Process discovery.
+- Listening port discovery.
+- Process-to-port correlation.
+- Docker container and image discovery.
+- Filesystem and disk usage analysis.
+- Project discovery from configured directories.
+- Basic dependency and relationship graph.
+- Health checks and diagnostics.
+- Historical snapshots.
+- SQLite persistence.
+- CLI with JSON output.
+
+### Out of scope
+
+- Automatic process termination.
+- Automatic Docker cleanup.
+- Automatic file deletion.
+- Kernel extensions.
+- Packet inspection.
+- Remote machine management.
+- Cloud-hosted control plane.
+- Autonomous AI remediation.
+
+## 4. High-Level Architecture
+
+```text
+             +----------------------+
+             |      Forge CLI       |
+             | inspect / health     |
+             | disk / docker        |
+             +----------+-----------+
+                        |
+                 Application API
+                        |
+             +----------v-----------+
+             |      Forge Core      |
+             | Config / Lifecycle   |
+             | Orchestration        |
+             +----------+-----------+
+                        |
+          +-------------+-------------+
+          |             |             |
+     +----v----+   +----v----+   +----v------+
+     |  Host   |   | Docker  |   | Project   |
+     |Collector|   |Collector|   | Collector |
+     +----+----+   +----+----+   +----+------+
+          |             |             |
+          +-------------+-------------+
+                        |
+              Normalized Data Model
+                        |
+             +----------v-----------+
+             |  Correlation Engine  |
+             | Relationships / Rules|
+             +----------+-----------+
+                        |
+             +----------v-----------+
+             |     SQLite Store     |
+             | Snapshots / Findings |
+             | History / Metadata   |
+             +----------+-----------+
+                        |
+             +----------v-----------+
+             |  CLI / JSON Output   |
+             +----------------------+
+```
+
+## 5. Repository Structure
+
+```text
+forge/
+├── cmd/
+│   └── forge/
+│       └── main.go
+├── internal/
+│   ├── app/
+│   ├── config/
+│   ├── domain/
+│   ├── collectors/
+│   │   ├── host/
+│   │   ├── network/
+│   │   ├── docker/
+│   │   ├── filesystem/
+│   │   └── projects/
+│   ├── correlate/
+│   ├── rules/
+│   ├── store/
+│   ├── query/
+│   ├── output/
+│   └── platform/
+├── migrations/
+├── testdata/
+├── docs/
+│   └── platform-notes.md
+├── scripts/
+├── go.mod
+└── README.md
+```
+
+## 6. Core Components
+
+### A. Host Collector
+
+Responsible for collecting:
+
+- Operating system information.
+- CPU count and utilization.
+- Total and available memory.
+- Process information.
+- Filesystem information.
+
+Process attributes:
+
+- PID
+- Parent PID
+- Name
+- Executable path (when accessible)
+- CPU utilization
+- RSS memory
+- Start time
+
+A PID can be reused. Process identity must account for process start time.
+
+CPU utilization requires two samples separated by an interval (default 500 ms). This interval is part of the inspection latency budget.
+
+Unprivileged visibility on macOS:
+
+- All PIDs, names, and basic resource usage are visible.
+- Working directory and open files are visible only for processes owned by the current user.
+- Missing fields for other users' processes are recorded as `unknown (permission)`, never as empty or absent.
+
+Working-directory lookup uses `proc_pidinfo(PROC_PIDVNODEPATHINFO)` if the week-1 spike shows it is reliable without cgo (purego) or acceptable with cgo; otherwise a single batched `lsof -d cwd -Fn` subprocess with a timeout. The choice is recorded in `docs/platform-notes.md`.
+
+### B. Network Collector
+
+Responsible for discovering:
+
+- Listening TCP ports.
+- Listening UDP sockets where supported.
+- Local addresses.
+- Associated processes and PIDs where accessible.
+
+Forge must distinguish unavailable information from confirmed absence.
+
+Without root, listening sockets are attributable only for processes owned by the current user. Sockets held by root or other users may still be listed by read-only sources such as `netstat -anv -p tcp`, which reports `process:pid` on recent macOS versions; whether it attributes other users' sockets without root must be confirmed in the week-1 spike. A listener detected without an attributable owner is reported with owner `unknown (permission)`. Bind probes are not allowed: they change system state.
+
+The MVP does not require packet capture or deep packet inspection.
+
+### C. Docker Collector
+
+Responsible for discovering:
+
+- Active Docker context.
+- Containers.
+- Images.
+- Container status.
+- Published ports.
+- Mount metadata.
+- Resource usage when available.
+
+Requirements:
+
+- Respect the active Docker context.
+- Never switch contexts automatically.
+- Support Docker-compatible engines such as Docker Desktop and Colima.
+- Never perform destructive Docker operations.
+
+Published ports: on the host, a container's published port is held by the engine's forwarder (`com.docker.backend` / vpnkit on Docker Desktop, the Lima host agent or SSH forwarder on Colima), not by a process related to the container. The collector records the engine forwarder process names for the active context so the correlation engine can attribute those host listeners to containers via the Engine API's port bindings.
+
+### D. Project Collector
+
+Discovers projects under configured roots.
+
+Possible project markers:
+
+- `.git`
+- `go.mod`
+- `pyproject.toml`
+- `package.json`
+- `Cargo.toml`
+- `Makefile`
+
+Do not recursively scan the entire home directory by default.
+
+Exclude generated and dependency directories such as:
+
+- `node_modules`
+- `.git/objects`
+- `.venv`
+- `vendor`
+- build output directories
+
+### E. Correlation Engine
+
+The correlation engine connects independent observations.
+
+Examples:
+
+- A project directory is associated with a process using its working directory.
+- A container publishes a particular host port.
+- A process owns a listening socket.
+- A project appears to depend on a local database.
+- A container has stopped since the previous snapshot.
+
+Every relationship should include evidence and confidence.
+
+Do not infer relationships solely from similar names.
+
+Known limits:
+
+- A process's working directory frequently differs from its project (IDE-launched processes, `npm run`, `go run` temp binaries). Processes that cannot be linked by working directory or executable path under a project root remain unlinked.
+- Port-to-container links come from the Engine API port bindings joined to the host listener owned by the engine's forwarder, not from socket ownership alone.
+
+### F. Rules Engine
+
+The rules engine produces deterministic health findings.
+
+Examples:
+
+- A configured local dependency is unavailable.
+- A container is unhealthy.
+- An expected port is held by an unexpected or unknown process.
+- A monitored directory has grown beyond its configured threshold since the previous snapshot.
+- A development service is not listening on its expected port.
+
+Rules that depend on expectations (dependencies, expected ports, monitored directories) read them from the configuration file (section 7a). Without configured expectations they produce no findings.
+
+Each finding contains:
+
+- Finding ID: `<rule-id>:<short hash of the subject entity key>`, stable across runs for the same problem on the same entity
+- Rule ID
+- Severity
+- Title
+- Explanation
+- Evidence
+- Confidence
+- Suggested next diagnostic step
+
+Avoid opaque health scores in the MVP.
+
+## 7. Storage Design
+
+Use SQLite for the single-machine MVP.
+
+Initial tables:
+
+- `schema_migrations`
+- `host_snapshots`
+- `process_snapshots`
+- `listening_ports`
+- `container_snapshots`
+- `projects`
+- `findings`
+- `relationships`
+- `collector_runs`
+
+Requirements:
+
+- Transactional collection writes.
+- Indexed timestamps and entity identifiers.
+- Configurable retention.
+- Database size visibility.
+- Graceful recovery after interrupted collection.
+
+Do not persist secrets, environment variable values, file contents, or full command lines by default.
+
+Snapshot policy: every collecting command (`inspect`, `health`, `ports`, `docker`, `disk`) writes one snapshot per run inside a single transaction. There is no daemon in the MVP, so history is sparse; queries over history must report snapshot count and gaps.
+
+## 7a. Configuration
+
+User-level YAML at `~/.config/forge/config.yaml` (file mode 0600). Sections:
+
+- `projects`: roots, max depth, exclusions.
+- `monitored_dirs`: paths and growth thresholds.
+- `expectations`: named services with expected port and optional owner (process name or `docker`) or project.
+- `retention`: days and maximum database size.
+
+The schema is versioned; `forge doctor` validates it and reports unknown keys as warnings. See product_definition.md section 7a for an example.
+
+## 8. Collector Interface
+
+A possible Go interface:
+
+```go
+type Collector interface {
+    Name() string
+    Collect(ctx context.Context) (CollectionResult, error)
+}
+
+type CollectionResult struct {
+    CollectedAt time.Time
+    Records     []Record
+    Warnings    []CollectorWarning
+}
+```
+
+This is illustrative. Prefer typed collector outputs if they make the code safer than a generic record representation.
+
+Every collector must support cancellation, timeouts, partial results, and independent testing.
+
+## 9. CLI Design
+
+Initial commands:
+
+```bash
+forge version
+forge inspect
+forge inspect --json
+forge health
+forge projects
+forge ports
+forge docker
+forge disk
+forge history --since 24h
+forge explain <finding-id>
+forge doctor
+```
+
+CLI requirements:
+
+- Human-readable output by default.
+- Stable JSON output.
+- Predictable exit codes.
+- Clear warnings.
+- No hidden side effects.
+
+## 10. Security and Privacy
+
+- Local-only storage in the MVP.
+- No telemetry upload.
+- No root daemon requirement.
+- No environment variable value collection.
+- No credential collection.
+- Redact sensitive paths in shareable reports.
+- No shell execution based on untrusted input.
+- No automatic deletion or cleanup.
+
+Any future mutating action must include a preview, explicit confirmation, and an audit record.
+
+## 11. Performance Targets
+
+Initial hypotheses to validate on a real Mac:
+
+- `forge inspect` completes in under 3 seconds in a representative environment.
+- Core memory consumption remains below 100 MB under normal inspection.
+- Optional background collection averages below 1% CPU over a representative 10-minute run.
+- Failed collectors do not prevent unrelated collectors from succeeding.
+- Storage growth remains bounded through configurable retention.
+
+These are engineering targets, not existing performance claims.
+
+## 12. Testing Strategy
+
+### Unit tests
+
+- Domain validation.
+- Correlation logic.
+- Rule evaluation.
+- Redaction.
+- Configuration validation.
+- SQLite repositories.
+
+### Integration tests
+
+- Docker Engine API fixtures.
+- Fake process outputs.
+- Temporary project directories.
+- Database migration and recovery.
+- CLI output and exit codes.
+
+### macOS system tests
+
+- Process discovery.
+- Listening socket discovery.
+- Docker Desktop.
+- Colima.
+- Permission limitations.
+- Large project trees.
+- Docker daemon unavailable.
+
+### Failure scenarios
+
+- Collector timeout.
+- SQLite locked.
+- Disk full.
+- Docker stops during collection.
+- Process exits during sampling.
+- PID reuse.
+- Malformed command output.
+
+## 13. Delivery Phases
+
+### Phase 0 — Foundation
+
+- Go module.
+- CLI skeleton.
+- Configuration.
+- Logging.
+- SQLite migrations.
+- Collector interfaces.
+
+### Phase 1 — Local Inspection
+
+- Host collector.
+- Process collector.
+- Port collector.
+- Docker collector.
+- Filesystem collector.
+
+### Phase 2 — Intelligence
+
+- Project discovery.
+- Relationship graph.
+- Deterministic rules.
+- Explainable findings.
+
+### Phase 3 — Historical Analysis
+
+- Periodic collection (per-user launchd agent, no root).
+- Snapshot comparisons.
+- Resource trends.
+- Retention policies.
+
+### Phase 4 — UI and Safe Actions
+
+- Optional local dashboard.
+- Cleanup recommendations.
+- Dry-run plans.
+- Explicitly approved actions.
+
+## 14. Definition of Success
+
+Forge succeeds when a developer can inspect a real Mac, understand the relationships between projects, processes, ports, containers, and resources, and diagnose common local development problems accurately.
+
+It must achieve this without modifying the machine or becoming a resource burden itself.
