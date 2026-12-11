@@ -70,11 +70,20 @@ type Model struct {
 	err     error
 	updated time.Time
 	loading bool
+
+	opts  Options
+	modal modal
+	note  string // one-line status after an open, shown in the title bar
 }
 
-// New returns a model that refreshes every interval.
-func New(src Source, interval time.Duration, version string) Model {
-	return Model{src: src, interval: interval, version: version, width: 100, height: 30, loading: true}
+// New returns a model that refreshes every interval. Pass Options with an
+// Actor to enable actions; without one, forge top is view-only.
+func New(src Source, interval time.Duration, version string, opts ...Options) Model {
+	m := Model{src: src, interval: interval, version: version, width: 100, height: 30, loading: true}
+	if len(opts) > 0 {
+		m.opts = opts[0]
+	}
+	return m
 }
 
 type resultMsg struct {
@@ -120,7 +129,27 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.loading = true
 		return m, m.fetch()
 	case tea.KeyPressMsg:
+		if m.modal.kind != modalNone {
+			return m.modalKey(msg.String())
+		}
 		return m.key(msg)
+	case previewMsg:
+		if msg.err != nil {
+			m.modal = modal{kind: modalError, text: strings.TrimPrefix(msg.err.Error(), "refused: ")}
+		} else {
+			m.modal = modal{kind: modalConfirm, plan: msg.plan}
+		}
+		return m, nil
+	case executedMsg:
+		if msg.err != nil {
+			m.modal = modal{kind: modalError, text: msg.err.Error()}
+		} else {
+			m.modal = modal{kind: modalDone, result: msg.res}
+		}
+		return m, m.afterChange()
+	case openedMsg:
+		m.note = msg.note
+		return m, nil
 	}
 	return m, nil
 }
@@ -141,6 +170,9 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.draft += k.Text // printable input; empty for other special keys
 		}
 		return m, nil
+	}
+	if mm, cmd, ok := m.actionKey(k.String()); ok {
+		return mm, cmd
 	}
 	switch k.String() {
 	case "q", "ctrl+c":
@@ -335,7 +367,14 @@ func (m Model) titleBar() string {
 		status = "error: " + firstLine(m.err.Error())
 	}
 	left := " forge top " + m.version
-	right := status + " · read-only "
+	mode := " · read-only "
+	if m.opts.Actor != nil {
+		mode = " · actions confirm first "
+	}
+	if m.note != "" {
+		status = m.note + " · " + status
+	}
+	right := status + mode
 	pad := max(m.width-lipgloss.Width(left)-lipgloss.Width(right), 1)
 	return styleBar.Render(left + strings.Repeat(" ", pad) + right)
 }
@@ -360,7 +399,10 @@ func (m Model) helpBar() string {
 	if m.editing {
 		return styleBar.Render(" filter: " + m.draft + "█  (enter apply · esc cancel)")
 	}
-	h := " q quit · tab/1-6 switch · ↑↓ move · / filter · r refresh"
+	if m.modal.kind == modalConfirm {
+		return styleBar.Render(" y confirm · n cancel")
+	}
+	h := " q quit · tab/1-6 switch · ↑↓ move · / filter · r refresh" + m.actionHelp()
 	switch {
 	case m.tab == tabProcesses:
 		h += " · s sort (" + sortNames[m.sort] + ")"
@@ -376,6 +418,9 @@ func (m Model) helpBar() string {
 }
 
 func (m Model) body() string {
+	if m.modal.kind != modalNone {
+		return m.viewModal()
+	}
 	if m.res == nil {
 		if m.err != nil {
 			return "  Collection failed: " + m.err.Error()

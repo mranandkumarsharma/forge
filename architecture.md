@@ -431,6 +431,7 @@ forge dashboard [--port 0] [--no-open]
 - Not v1: Bubble Tea v1's package `init()` queries the terminal (OSC 11 background color, cursor position) whenever stdout is a TTY and waits up to 5 s per query for an answer. In a single-binary CLI that delayed and polluted every command, not just `forge top`. v2 has no `init()`; verified with a pseudo-terminal that never answers queries.
 - Reads from `internal/live`; renders the same documents as the CLI (`internal/report`). Tabs: Overview, Processes (sort, filter), Ports, Containers, Projects (active by default), Findings (evidence on enter).
 - When stdout is not a terminal, `forge top` prints `forge inspect` once instead.
+- Actions use the same `internal/actions` planner in-process: a key opens the server-built preview; only `y` confirms (Enter never does); the result is shown and the live cache is invalidated. `--read-only` disables actions.
 
 ### Actions (`internal/actions`)
 
