@@ -3,11 +3,13 @@ package app
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"time"
 
 	"github.com/mranandkumarsharma/forge/internal/actions"
 	"github.com/mranandkumarsharma/forge/internal/api"
+	"github.com/mranandkumarsharma/forge/internal/cleanup"
 	"github.com/mranandkumarsharma/forge/internal/collectors/docker"
 	"github.com/mranandkumarsharma/forge/internal/live"
 	"github.com/mranandkumarsharma/forge/internal/platform"
@@ -40,14 +42,21 @@ func runDashboard(ctx context.Context, env *Env, args []string) int {
 		fmt.Fprintln(env.Stderr, "forge dashboard: generating token:", err)
 		return ExitFailure
 	}
-	planner := &actions.Planner{Engine: actions.NewEngine(s.store), OS: actions.SystemOS{}, Docker: docker.NewControl(), ExitWait: 3 * time.Second}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		fmt.Fprintln(env.Stderr, "forge dashboard:", err)
+		return ExitFailure
+	}
+	ctl := docker.NewControl()
+	scanner := &cleanup.Scanner{Home: home, Docker: ctl}
+	planner := &actions.Planner{Engine: actions.NewEngine(s.store), OS: actions.SystemOS{}, Docker: ctl, Cleanup: scanner.Items, ExitWait: 3 * time.Second}
 	paths, err := platform.ResolvePaths()
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "forge dashboard:", err)
 		return ExitFailure
 	}
 	srv := &api.Server{Live: live.New(s.cfg, s.store, "dashboard"), Store: s.store, Token: token, Version: version(),
-		Planner: planner, ConfigPath: paths.ConfigFile}
+		Planner: planner, ConfigPath: paths.ConfigFile, Scanner: scanner}
 	ln, err := srv.Listen(*port)
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "forge dashboard:", err)

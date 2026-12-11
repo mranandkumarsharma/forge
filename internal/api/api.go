@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/mranandkumarsharma/forge/internal/actions"
+	"github.com/mranandkumarsharma/forge/internal/cleanup"
 	"github.com/mranandkumarsharma/forge/internal/launch"
 	"github.com/mranandkumarsharma/forge/internal/live"
 	"github.com/mranandkumarsharma/forge/internal/output"
@@ -53,6 +54,8 @@ type Server struct {
 	Planner *actions.Planner
 	// ConfigPath enables watching suggested services from the UI.
 	ConfigPath string
+	// Scanner finds cleanup candidates; nil disables cleanup.
+	Scanner *cleanup.Scanner
 
 	caches homeCaches
 
@@ -132,6 +135,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/open", s.open)
 	mux.HandleFunc("GET /api/v1/home", s.home)
 	mux.HandleFunc("POST /api/v1/watch", s.watch)
+	mux.HandleFunc("POST /api/v1/cleanup/scan", s.cleanupScan)
+	mux.HandleFunc("GET /api/v1/cleanup", s.cleanupLast)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no such endpoint")
 	})
@@ -177,7 +182,7 @@ func (s *Server) secure(next http.Handler) http.Handler {
 // postAllowed lists the only paths that accept POST: actions (preview,
 // execute) and opening a project in an app.
 func postAllowed(path string) bool {
-	return path == "/api/v1/actions/preview" || path == "/api/v1/open" || path == "/api/v1/watch" ||
+	return path == "/api/v1/actions/preview" || path == "/api/v1/open" || path == "/api/v1/watch" || path == "/api/v1/cleanup/scan" ||
 		(strings.HasPrefix(path, "/api/v1/actions/") && strings.HasSuffix(path, "/execute"))
 }
 
@@ -348,6 +353,32 @@ func writeActionError(w http.ResponseWriter, err error) {
 	default:
 		writeError(w, http.StatusInternalServerError, err.Error())
 	}
+}
+
+// cleanupScan measures cleanup candidates (read-only; may take seconds).
+func (s *Server) cleanupScan(w http.ResponseWriter, r *http.Request) {
+	if s.Scanner == nil {
+		writeError(w, http.StatusForbidden, "cleanup is disabled")
+		return
+	}
+	res, err := s.Live.Current(r.Context())
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	active := map[string]bool{}
+	for _, l := range res.Graph.ProcessProject {
+		active[l.Root] = true
+	}
+	writeDoc(w, "cleanup", s.Scanner.Run(r.Context(), res.Snap.Projects, active, res.Snap.Docker))
+}
+
+func (s *Server) cleanupLast(w http.ResponseWriter, r *http.Request) {
+	if s.Scanner == nil {
+		writeError(w, http.StatusForbidden, "cleanup is disabled")
+		return
+	}
+	writeDoc(w, "cleanup", s.Scanner.Last())
 }
 
 // OpenRequest asks to open a discovered project in an app.
