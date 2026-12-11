@@ -1,6 +1,8 @@
 package correlate
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -118,5 +120,30 @@ func TestFindRoot(t *testing.T) {
 		if got != want || ok != (want != "") {
 			t.Errorf("findRoot(%q) = %q, %v; want %q", path, got, ok, want)
 		}
+	}
+}
+
+// TestSymlinkedProjectRoot: the kernel reports resolved paths, so a project
+// configured through a symlink (macOS /var -> /private/var, or ~/code on an
+// external volume) must still match its processes.
+func TestSymlinkedProjectRoot(t *testing.T) {
+	real := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(real, "shop", "web"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "code")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	configured := filepath.Join(link, "shop")
+	resolved, _ := filepath.EvalSymlinks(filepath.Join(real, "shop", "web"))
+
+	g := Build(Input{
+		Projects:  []domain.Project{{Root: configured}},
+		Processes: []domain.Process{proc(10, 1, "node", nil, sp(resolved))},
+	})
+	l, ok := g.ProcessProject[domain.ProcessKey{PID: 10, StartTime: time.UnixMilli(10)}]
+	if !ok || l.Root != configured {
+		t.Fatalf("got %+v (linked=%v), want root %s as configured", l, ok, configured)
 	}
 }

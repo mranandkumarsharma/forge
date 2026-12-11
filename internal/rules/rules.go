@@ -174,7 +174,7 @@ func ownerMismatch(in Input, e config.Expectation, l domain.Listener, p domain.P
 		if !ok {
 			return fmt.Sprintf("The configuration expects port %d to be served from project %s, but the owning process could not be linked to any project.", e.Port, e.Project), domain.ConfidenceMedium
 		}
-		if filepath.Clean(link.Root) != filepath.Clean(e.Project) {
+		if correlate.Canonical(link.Root) != correlate.Canonical(e.Project) {
 			return fmt.Sprintf("The configuration expects port %d to be served from project %s, but the owning process belongs to %s.", e.Port, e.Project, link.Root), link.Confidence
 		}
 	}

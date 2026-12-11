@@ -191,14 +191,33 @@ func (g *Graph) add(from, to domain.EntityRef, rel string, c domain.Confidence, 
 
 // rootSet finds the most specific project root containing a path by
 // walking up the path's ancestors: O(path depth), not O(number of roots).
-type rootSet map[string]bool
+// Keys are both the configured path and its symlink-resolved form, because
+// the kernel reports working directories and executables with symlinks
+// resolved (on macOS /var and /tmp live under /private); values are the
+// configured root, which is what the user recognizes.
+type rootSet map[string]string
 
 func projectRoots(ps []domain.Project) rootSet {
-	rs := make(rootSet, len(ps))
+	rs := make(rootSet, 2*len(ps))
 	for _, p := range ps {
-		rs[filepath.Clean(p.Root)] = true
+		root := filepath.Clean(p.Root)
+		rs[root] = root
+		if real := Canonical(root); real != root {
+			if _, taken := rs[real]; !taken {
+				rs[real] = root
+			}
+		}
 	}
 	return rs
+}
+
+// Canonical resolves symlinks in path, or returns it cleaned if it cannot
+// be resolved (for example, it no longer exists).
+func Canonical(path string) string {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+	return filepath.Clean(path)
 }
 
 func findRoot(path string, roots rootSet) (string, bool) {
@@ -206,8 +225,8 @@ func findRoot(path string, roots rootSet) (string, bool) {
 		return "", false
 	}
 	for p := filepath.Clean(path); ; {
-		if roots[p] {
-			return p, true
+		if root, ok := roots[p]; ok {
+			return root, true
 		}
 		parent := filepath.Dir(p)
 		if parent == p {
