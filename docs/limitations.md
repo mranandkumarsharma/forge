@@ -22,6 +22,7 @@ says how Forge reports it, so a limitation never looks like a clean result.
 - **A crashed container's exit code is read from Docker's status text** (`Exited (N) …`), to avoid one API call per stopped container.
 - **Image sizes include shared layers** (their sum overstates disk use); **volume sizes are not measured**.
 - **Directory sizes are allocated blocks**, with hard links counted once and other filesystems not entered. A walk that hits its time or entry limit, or meets unreadable entries, is reported as a lower bound and never used for growth findings.
+- **History keeps a subset of processes:** port owners, project members, and the top 25 CPU and memory users per snapshot. Other processes appear only in live views.
 - **History is only as dense as snapshots.** Snapshots are saved by each CLI command and at most every 5 minutes while a dashboard or `forge top` is open. `forge history` reports the largest gap; charts break their lines across gaps.
 - **Finding IDs are stable per rule and subject.** A problem that moves to another port or container is a new finding.
 

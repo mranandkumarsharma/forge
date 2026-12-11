@@ -14,6 +14,9 @@ func bigSnapshot(ts time.Time, n int) Snapshot {
 	for i := 0; i < n; i++ {
 		exe := "/Applications/Some Long Application Name.app/Contents/MacOS/binary-with-a-long-name"
 		snap.Processes = append(snap.Processes, domain.Process{ProcessKey: domain.ProcessKey{PID: i + 1, StartTime: ts}, Name: "process-name", ExePath: &exe})
+		// Every process owns a port, so history keeps all of them.
+		pid := i + 1
+		snap.Listeners = append(snap.Listeners, domain.Listener{Protocol: domain.TCP, Address: "*", Port: 1024 + i%60000, PID: &pid})
 	}
 	return snap
 }

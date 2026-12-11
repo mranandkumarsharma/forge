@@ -194,3 +194,42 @@ func TestPriorDirUsage(t *testing.T) {
 		t.Fatalf("u=%v at=%v err=%v", u, at, err)
 	}
 }
+
+func TestHistoryKeepsOnlyRelevantProcesses(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "forge.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	snap := Snapshot{Command: "inspect", TakenAt: time.Now()}
+	for i := 1; i <= 300; i++ {
+		cpu, rss := float64(i%7), uint64(i)
+		snap.Processes = append(snap.Processes, domain.Process{ProcessKey: domain.ProcessKey{PID: i, StartTime: time.UnixMilli(int64(i))}, Name: "p", CPUPercent: &cpu, RSSBytes: &rss})
+	}
+	owner := 5
+	snap.Listeners = []domain.Listener{{Protocol: domain.TCP, Address: "*", Port: 80, PID: &owner}}
+	snap.Relationships = []domain.Relationship{{From: domain.EntityRef{Kind: domain.EntityProcess, Key: "7@7"}, To: domain.EntityRef{Kind: domain.EntityProject, Key: "/p"}, Relation: "in_project"}}
+	id, err := s.SaveSnapshot(ctx, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	has := func(pid int) bool {
+		var n int
+		s.DB().QueryRow(`SELECT COUNT(*) FROM process_snapshots WHERE snapshot_id = ? AND pid = ?`, id, pid).Scan(&n)
+		return n == 1
+	}
+	if !has(5) || !has(7) || !has(300) {
+		t.Error("port owner, project member, or top memory user not kept")
+	}
+	var stored, total int
+	s.DB().QueryRow(`SELECT COUNT(*) FROM process_snapshots WHERE snapshot_id = ?`, id).Scan(&stored)
+	s.DB().QueryRow(`SELECT process_count FROM snapshots WHERE id = ?`, id).Scan(&total)
+	if stored > 2+2*TopProcesses || stored < TopProcesses || total != 300 {
+		t.Errorf("stored %d processes, count %d", stored, total)
+	}
+	sr, _ := s.Series(ctx, "processes", snap.TakenAt.Add(-time.Minute), snap.TakenAt.Add(time.Minute), 0)
+	if len(sr.Points) != 1 || sr.Points[0].V != 300 {
+		t.Errorf("process count series = %+v", sr.Points)
+	}
+}

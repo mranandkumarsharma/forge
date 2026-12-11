@@ -50,13 +50,10 @@ saved snapshots instead of walking the filesystem on every refresh.
 
 | Snapshot | Size |
 |---|---|
-| `inspect`, `health`, `ports` on this machine | ~185 KiB each (mostly ~1,000 process rows) |
+| `health` on this machine | ~22 KiB (was ~185 KiB when every process was stored) |
 
-With a dashboard or `forge top` open all day (one saved snapshot per 5
-minutes), growth is about 52 MiB per day. The default cap (200 MiB) then
-holds about 4 days of history rather than the default 14; retention deletes
-the oldest snapshots first and always keeps the newest. Occasional CLI use
-grows the database by well under 10 MiB per day.
-
-Possible follow-up: store only processes that matter for history (listeners,
-project members, top consumers) in non-health snapshots.
+Snapshots keep only the processes history uses: port owners, processes
+linked to a project, and the top 25 by CPU and by memory. The total count is
+stored separately for the process chart. With the background agent or a
+dashboard saving every 5 minutes, growth is about 6 MiB per day, so the
+default 14 days fit well inside the default 200 MiB cap.

@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mranandkumarsharma/forge/internal/domain"
@@ -36,7 +39,11 @@ func (s *Store) SaveSnapshot(ctx context.Context, snap Snapshot) (int64, error) 
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
 
-	res, err := tx.ExecContext(ctx, `INSERT INTO snapshots(taken_at, command) VALUES (?, ?)`, snap.TakenAt.UnixMilli(), snap.Command)
+	var count any // NULL when the command did not list processes
+	if snap.Processes != nil {
+		count = len(snap.Processes)
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO snapshots(taken_at, command, process_count) VALUES (?, ?, ?)`, snap.TakenAt.UnixMilli(), snap.Command, count)
 	if err != nil {
 		return 0, fmt.Errorf("inserting snapshot: %w", err)
 	}
@@ -109,11 +116,64 @@ func saveHost(ctx context.Context, tx *sql.Tx, id int64, s Snapshot) error {
 	return nil
 }
 
+// TopProcesses is how many of the heaviest CPU and memory users each
+// snapshot keeps besides port owners and project members.
+const TopProcesses = 25
+
+// historyProcesses selects the processes worth keeping in history: owners of
+// listening sockets (port history shows their names), processes linked to a
+// project, and the top CPU and memory users. On a typical Mac this is a few
+// dozen of ~1,000 processes, which keeps a snapshot small.
+func historyProcesses(s Snapshot) []domain.Process {
+	keep := map[int]bool{}
+	for _, l := range s.Listeners {
+		if l.PID != nil {
+			keep[*l.PID] = true
+		}
+	}
+	for _, r := range s.Relationships {
+		if r.From.Kind == domain.EntityProcess {
+			if pid, _, ok := strings.Cut(r.From.Key, "@"); ok {
+				if n, err := strconv.Atoi(pid); err == nil {
+					keep[n] = true
+				}
+			}
+		}
+	}
+	top := func(val func(domain.Process) float64) {
+		ps := append([]domain.Process(nil), s.Processes...)
+		sort.Slice(ps, func(i, j int) bool { return val(ps[i]) > val(ps[j]) })
+		for i := 0; i < len(ps) && i < TopProcesses; i++ {
+			keep[ps[i].PID] = true
+		}
+	}
+	top(func(p domain.Process) float64 {
+		if p.CPUPercent == nil {
+			return -1
+		}
+		return *p.CPUPercent
+	})
+	top(func(p domain.Process) float64 {
+		if p.RSSBytes == nil {
+			return -1
+		}
+		return float64(*p.RSSBytes)
+	})
+	out := make([]domain.Process, 0, len(keep))
+	for _, p := range s.Processes {
+		if keep[p.PID] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 func saveProcesses(ctx context.Context, tx *sql.Tx, id int64, s Snapshot) error {
+	kept := historyProcesses(s)
 	return insertMany(ctx, tx, "process_snapshots",
 		`INSERT OR IGNORE INTO process_snapshots(snapshot_id, pid, start_time, ppid, uid, name, exe_path, cwd, cpu_percent, rss_bytes)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, len(s.Processes), func(i int) []any {
-			p := s.Processes[i]
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, len(kept), func(i int) []any {
+			p := kept[i]
 			return []any{id, p.PID, p.StartTime.UnixMilli(), p.PPID, p.UID, p.Name, p.ExePath, p.Cwd, p.CPUPercent, nullU64(p.RSSBytes)}
 		})
 }

@@ -32,8 +32,8 @@ var metrics = map[string]struct{ unit, query string }{
 		WHERE h.mem_available IS NOT NULL AND s.complete = 1 AND s.taken_at BETWEEN ? AND ? ORDER BY s.taken_at`},
 	"disk_free": {"bytes", `SELECT s.taken_at, f.available_bytes FROM filesystem_snapshots f JOIN snapshots s ON s.id = f.snapshot_id
 		WHERE f.mount_point = '/System/Volumes/Data' AND s.complete = 1 AND s.taken_at BETWEEN ? AND ? ORDER BY s.taken_at`},
-	"processes": {"count", `SELECT s.taken_at, COUNT(*) FROM process_snapshots p JOIN snapshots s ON s.id = p.snapshot_id
-		WHERE s.complete = 1 AND s.taken_at BETWEEN ? AND ? GROUP BY s.id ORDER BY s.taken_at`},
+	"processes": {"count", `SELECT s.taken_at, s.process_count FROM snapshots s
+		WHERE s.process_count IS NOT NULL AND s.complete = 1 AND s.taken_at BETWEEN ? AND ? ORDER BY s.taken_at`},
 	"findings": {"count", `SELECT s.taken_at, (SELECT COUNT(*) FROM findings f WHERE f.snapshot_id = s.id AND f.severity <> 'info')
 		FROM snapshots s WHERE s.command IN ` + ruleCommands + ` AND s.complete = 1 AND s.taken_at BETWEEN ? AND ? ORDER BY s.taken_at`},
 }
