@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/mranandkumarsharma/forge/internal/domain"
 )
@@ -235,5 +236,60 @@ func TestOtherEngineSockets(t *testing.T) {
 	}
 	if got := otherEngineSockets(home, sock); len(got) != 0 {
 		t.Errorf("active socket listed as other: %v", got)
+	}
+}
+
+// An engine that accepts connections but never answers must not hang Forge:
+// the collector honors its context deadline.
+func TestHungEngineTimesOut(t *testing.T) {
+	dir, _ := os.MkdirTemp("", "fd")
+	defer os.RemoveAll(dir)
+	sock := filepath.Join(dir, "d.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close() // hold the connection open, say nothing
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, _, err = collectorFor(sock, "colima").Collect(ctx)
+	if err == nil || time.Since(start) > 2*time.Second {
+		t.Fatalf("err=%v after %v", err, time.Since(start))
+	}
+}
+
+// An engine that stops mid-response (Docker quitting during collection)
+// yields an error, not a crash or partial data presented as complete.
+func TestEngineDropsConnection(t *testing.T) {
+	dir, _ := os.MkdirTemp("", "fd")
+	defer os.RemoveAll(dir)
+	sock := filepath.Join(dir, "d.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Write([]byte("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n{\"Version\":\"27"))
+			c.Close()
+		}
+	}()
+	if _, _, err := collectorFor(sock, "colima").Collect(context.Background()); err == nil {
+		t.Fatal("truncated response accepted")
 	}
 }
