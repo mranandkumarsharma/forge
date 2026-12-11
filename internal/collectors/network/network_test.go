@@ -290,11 +290,26 @@ func TestRealSystem(t *testing.T) {
 		t.Skipf("lsof unavailable: %v", err)
 	}
 	fromLsof, _ := parseLsof(out)
+	// Listeners can open between the kernel read and lsof (CI runners start
+	// services in the background), so read the table again afterwards: a
+	// listener lsof saw must appear in at least one of the two reads.
+	after, err := c.fromKernel()
+	if err != nil {
+		t.Fatalf("second kernel read: %v", err)
+	}
+	match := func(o domain.Listener) *domain.Listener {
+		for _, ks := range [][]domain.Listener{kernel, after} {
+			if l := find(ks, o.Address, o.Port); l != nil && pidOf(*l) == *o.PID {
+				return l
+			}
+		}
+		return find(after, o.Address, o.Port)
+	}
 	for _, o := range fromLsof {
 		if o.Protocol != domain.TCP {
 			continue // UDP sockets can close between the two reads
 		}
-		if l := find(kernel, o.Address, o.Port); l == nil || pidOf(*l) != *o.PID {
+		if l := match(o); l == nil || pidOf(*l) != *o.PID {
 			t.Errorf("lsof sees %s:%d pid %d; kernel decode has %+v", o.Address, o.Port, *o.PID, l)
 		}
 	}
