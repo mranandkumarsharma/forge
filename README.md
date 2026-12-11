@@ -32,6 +32,8 @@ put both somewhere else, for example for tests or demos.
 | `forge docker`, `projects` | week 2 |
 | `forge health`, `explain` | week 3 |
 | `forge history` | week 4 |
+| `forge top` (live terminal dashboard) | week 5 |
+| `forge dashboard` (local web dashboard) | week 5 |
 
 Exit codes: `0` success, `1` failure, `2` usage error.
 

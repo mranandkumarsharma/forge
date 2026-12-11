@@ -41,6 +41,8 @@ Forge is designed as a read-only observability tool initially. It must never mod
 - Historical snapshots.
 - SQLite persistence.
 - CLI with JSON output.
+- Live terminal dashboard (`forge top`).
+- Local read-only JSON API and web dashboard (`forge dashboard`).
 
 ### Out of scope
 
@@ -52,6 +54,7 @@ Forge is designed as a read-only observability tool initially. It must never mod
 - Remote machine management.
 - Cloud-hosted control plane.
 - Autonomous AI remediation.
+- Mutating actions from the dashboards (P2; see section 9a).
 
 ## 4. High-Level Architecture
 
@@ -119,8 +122,13 @@ forge/
 │   ├── store/
 │   ├── query/
 │   ├── output/
+│   ├── live/          # shared, cached live collection for dashboards
+│   ├── api/           # local read-only HTTP JSON API
+│   ├── tui/           # forge top
+│   ├── webui/         # embeds web/dist into the binary
 │   └── platform/
 ├── migrations/
+├── web/               # web dashboard frontend (React, TypeScript, Vite)
 ├── testdata/
 ├── docs/
 │   └── platform-notes.md
@@ -359,6 +367,53 @@ CLI requirements:
 - Clear warnings.
 - No hidden side effects.
 
+Dashboard commands:
+
+```bash
+forge top [--interval 2s]
+forge dashboard [--port 0] [--no-open]
+```
+
+## 9a. Dashboards and Local API
+
+```text
+ collectors ──► live (cache, min interval) ──► store (≤ 1 snapshot / 5 min)
+                    │
+        ┌───────────┴────────────┐
+        ▼                        ▼
+   internal/tui            internal/api (127.0.0.1, token)
+   forge top                     │
+                                 ▼
+                          web/ (React app, embedded build)
+```
+
+### Live collection (`internal/live`)
+
+- One shared service runs the collectors on demand and caches the result. Requests within the minimum interval (default 2 s) reuse the cache, so many open views never multiply collection cost.
+- Live views persist at most one snapshot every 5 minutes (configurable), so leaving a dashboard open gives useful history without bloating the database.
+- Collection stops when no view has polled for 30 seconds.
+
+### Local API (`internal/api`)
+
+- Read-only `GET` endpoints that return exactly the JSON documents the CLI prints with `--json` (same envelope, same schema version): `/api/v1/inspect`, `/ports`, `/docker`, `/projects`, `/disk`, `/health`, `/findings/{id}`, `/history?since=`, `/doctor`.
+- Binds `127.0.0.1` only. A random 256-bit token is generated per run and required on every request (taken from the URL once, then kept in session storage). Requests whose `Host` header is not `127.0.0.1:<port>` or `localhost:<port>` are rejected, which blocks DNS-rebinding attacks. No CORS headers.
+- No endpoint mutates the machine in the MVP.
+
+### Web frontend (`web/`)
+
+- React, TypeScript, and Vite in its own folder with its own `package.json`. In development, Vite's dev server proxies `/api` to a running `forge dashboard --dev`.
+- For releases, `npm run build` output (`web/dist`) is embedded into the forge binary with `go:embed` (`internal/webui`), so users still install one binary and need no Node.js. Building Forge without the frontend falls back to a page explaining how to build it.
+- No external requests: no CDN, web fonts, or analytics.
+
+### Terminal dashboard (`internal/tui`)
+
+- Built with Bubble Tea (charmbracelet), the standard Go terminal UI framework, chosen over hand-rolled terminal handling for its keyboard, resize, and testing support.
+- Reads from `internal/live`; renders the same views as the CLI tables.
+
+### Future actions (P2)
+
+Any action (stop a process, stop a container) will be a separate `POST` endpoint and TUI command that first returns a preview (what will happen, to which exact process identity or container ID), requires explicit confirmation, re-checks identity (PID plus start time) before acting, and writes an audit record. Not part of the MVP.
+
 ## 10. Security and Privacy
 
 - Local-only storage in the MVP.
@@ -369,6 +424,7 @@ CLI requirements:
 - Redact sensitive paths in shareable reports.
 - No shell execution based on untrusted input.
 - No automatic deletion or cleanup.
+- The local API listens on 127.0.0.1 only, requires a per-session token, and validates the `Host` header (section 9a).
 
 Any future mutating action must include a preview, explicit confirmation, and an audit record.
 
@@ -456,12 +512,17 @@ These are engineering targets, not existing performance claims.
 - Resource trends.
 - Retention policies.
 
-### Phase 4 — UI and Safe Actions
+### Phase 4 — Dashboards
 
-- Optional local dashboard.
+- Live collection service and local read-only API.
+- `forge top` terminal dashboard.
+- `forge dashboard` web frontend.
+
+### Phase 5 — Safe Actions (P2)
+
 - Cleanup recommendations.
 - Dry-run plans.
-- Explicitly approved actions.
+- Explicitly approved actions from the dashboards, with preview, confirmation, and audit records.
 
 ## 14. Definition of Success
 

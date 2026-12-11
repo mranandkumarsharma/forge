@@ -39,7 +39,7 @@ Forge is not a general-purpose AI agent, autonomous system optimizer, or cleanup
 - Initial platform: macOS.
 - Docker integration: Docker-compatible Engine API.
 - Python: Optional for analytical experiments or workloads where it provides clear value.
-- UI: CLI first. Dashboard later.
+- UI: CLI first. Then a terminal dashboard (`forge top`, Bubble Tea) and a local web dashboard (`forge dashboard`; React + TypeScript + Vite in `web/`, built output embedded in the binary).
 
 Avoid introducing dependencies without a clear technical reason.
 
@@ -62,7 +62,12 @@ internal/rules/
 internal/store/
 internal/query/
 internal/output/
+internal/live/
+internal/api/
+internal/tui/
+internal/webui/
 internal/platform/
+web/
 migrations/
 testdata/
 docs/
@@ -169,6 +174,15 @@ Do not present estimates as exact measurements.
 
 If information is unavailable, say so.
 
+## 10a. Dashboards and Local API
+
+- Dashboards only present data available from the CLI's JSON output. No collection, correlation, or rule logic in `internal/api`, `internal/tui`, or `web/`.
+- The API binds `127.0.0.1` only, requires the per-session token, and rejects unexpected `Host` headers. Never add CORS headers or bind other interfaces.
+- API endpoints are `GET` only until the approved-actions feature (P2) is explicitly scoped. Any future action needs a preview, explicit confirmation, a PID + start time (or container ID) re-check, and an audit record.
+- Live views use `internal/live`; never run collectors in a tight loop per view.
+- The web frontend makes no external network requests (no CDN, fonts, analytics).
+- Frontend changes must pass `npm run lint`, `npm run typecheck`, and `npm test` in `web/`.
+
 ## 11. CLI Contract
 
 Initial commands:
@@ -184,6 +198,8 @@ forge disk
 forge history --since 24h
 forge explain <finding-id>
 forge doctor
+forge top
+forge dashboard
 ```
 
 Requirements:

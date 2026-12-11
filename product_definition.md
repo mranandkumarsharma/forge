@@ -74,7 +74,7 @@ The first version targets individual developers, not enterprise fleet management
 - Read-only observation comes before mutation.
 - Evidence before explanation.
 - Unknown information must remain unknown.
-- CLI-first design.
+- CLI-first design. Dashboards present the same data; they never compute anything the CLI and JSON output cannot show.
 - Lightweight collection.
 - Integrate with existing tools rather than replacing them.
 - Never perform destructive actions automatically.
@@ -153,6 +153,26 @@ Finding IDs are stable across runs: `<rule-id>:<short hash of the subject entity
 
 Checks configuration, database health, collector availability, Docker connectivity, and platform capabilities.
 
+### `forge top` (terminal dashboard)
+
+A live, full-screen terminal view in the style of `htop`:
+
+- Panels for host resources, processes, listening ports, containers, projects, disks, and current findings.
+- Refreshes every 2 seconds by default (`--interval`).
+- Keyboard navigation between panels, sorting, and filtering (for example by project or port).
+- Selecting a finding shows the same evidence as `forge explain`.
+- Read-only. Works over SSH and in any terminal; degrades to plain output when stdout is not a terminal.
+
+### `forge dashboard` (web dashboard)
+
+Starts a local web dashboard and prints its URL:
+
+- Served on `127.0.0.1` only, protected by a random per-session token in the URL.
+- Same data as the CLI: overview, processes, ports, containers, projects, disks, findings with evidence, and history charts.
+- Live refresh while open.
+- Read-only in the MVP. Actions such as stopping a process or container are a later feature (P2) and will always require a preview, explicit confirmation, and an audit record.
+- No external network requests, fonts, or analytics: everything is served by Forge.
+
 ## 7. Feature Priorities
 
 ### P0 — First useful release
@@ -178,9 +198,15 @@ Checks configuration, database health, collector availability, Docker connectivi
 - `forge doctor`.
 - Performance benchmarks.
 
+### P1 — Dashboards (built after correlation and findings exist)
+
+- Live terminal dashboard (`forge top`).
+- Local, read-only JSON API that both dashboards use.
+- Local web dashboard (`forge dashboard`), read-only.
+
 ### P2 — Future expansion
 
-- Local dashboard.
+- Approved actions from the dashboards (stop a process, stop a container), each with a preview, explicit confirmation, and an audit record. Never automatic.
 - Background monitoring (periodic collection, e.g. via a per-user launchd agent; no root).
 - Configurable alerts.
 - Cleanup recommendations in dry-run mode.
@@ -319,8 +345,10 @@ The MVP is acceptable when a developer can:
 8. Restart after interrupted collection without database corruption.
 9. Use Forge when Docker is absent or stopped.
 10. Verify that normal operation does not modify the machine or upload data.
+11. Run `forge top` and watch processes, ports, containers, and findings update live.
+12. Run `forge dashboard`, open the printed URL, and see the same data as the CLI, with history charts; the dashboard is unreachable from other machines and without the session token.
 
-## 13. Four-Week Delivery Plan
+## 13. Delivery Plan
 
 ### Week 1 — Local Visibility
 
@@ -355,12 +383,27 @@ The MVP is acceptable when a developer can:
 
 **Exit criterion:** Forge accurately explains a small set of real local development problems.
 
-### Week 4 — Hardening and Proof
+### Week 4 — History and Local API
 
-- Historical snapshots and comparisons.
+- Historical snapshots and comparisons; `forge history`.
 - Retention and database size controls.
-- JSON output contract.
-- Benchmarks and profiling.
+- JSON output contract frozen (schema version 1).
+- Live collection service shared by the dashboards (bounded refresh, cached results).
+- Local read-only JSON API (`internal/api`), with token and host checks.
+
+**Exit criterion:** History works and every CLI view is available from the local API.
+
+### Week 5 — Dashboards
+
+- `forge top`: live terminal dashboard.
+- `forge dashboard`: web frontend (`web/`) on the local API, built assets embedded in the forge binary.
+- Dashboard tests: API contract tests, frontend component tests, terminal rendering snapshot tests.
+
+**Exit criterion:** Both dashboards show live, accurate data matching the CLI, with no measurable effect on the machine's responsiveness.
+
+### Week 6 — Hardening and Proof
+
+- Benchmarks and profiling, including dashboard refresh overhead.
 - Failure testing.
 - Documentation and demo scenarios.
 
@@ -368,7 +411,7 @@ The MVP is acceptable when a developer can:
 
 ### Schedule risk
 
-Week 3 carries the most risk: project/process correlation and Docker port correlation are the least predictable parts on macOS. A realistic part-time estimate is 5–6 weeks. If week 3 slips, cut benchmarks breadth and history comparisons from week 4 before cutting correlation accuracy or failure testing.
+Week 3 carries the most risk: project/process correlation and Docker port correlation are the least predictable parts on macOS. The web dashboard is the largest new piece of scope. A realistic part-time estimate is 7–8 weeks. If the schedule slips, cut web dashboard polish and history chart variety before cutting correlation accuracy or failure testing. The terminal dashboard comes before the web dashboard.
 
 ## 14. Demo Scenarios
 
@@ -393,6 +436,9 @@ Use disposable test fixtures and containers. Never perform destructive demonstra
 | Expensive directory scans | Configured roots, exclusions, depth limits |
 | Resource overhead | On-demand first, bounded polling later |
 | Scope expansion into cleanup software | Preserve read-only boundary |
+| Local web server exposure | Bind 127.0.0.1 only, per-session token, Host header check against DNS rebinding, no CORS, read-only endpoints in the MVP |
+| Dashboards diverge from CLI data | Dashboards consume the same JSON contract as `--json`; no dashboard-only logic |
+| Live refresh overhead and database growth | Shared cached collection with a minimum interval; live views persist at most one snapshot per 5 minutes |
 
 ## 16. Product Positioning
 
@@ -408,8 +454,8 @@ Only include performance or reliability figures after measuring them.
 
 ## 17. Product Decision
 
-Forge's first release is a read-only, CLI-first macOS tool.
+Forge's first release is a read-only, CLI-first macOS tool with two read-only dashboards: a live terminal view (`forge top`) and a local web dashboard (`forge dashboard`).
 
-The first proof of value is not a dashboard. It is accurately answering real questions about a developer's machine faster than manually combining system commands.
+The first proof of value is still not a dashboard. It is accurately answering real questions about a developer's machine faster than manually combining system commands. The dashboards are built after correlation and findings exist, and they present that same data.
 
-Expand only after the first release proves useful in daily development.
+Mutating actions (stopping processes or containers) are deferred to P2 and always require a preview, explicit confirmation, and an audit record.
