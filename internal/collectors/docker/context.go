@@ -90,6 +90,29 @@ func resolve(e env) (Endpoint, error) {
 	return Endpoint{Context: name, Host: host}, nil
 }
 
+// knownSockets are where common engines put their sockets, relative to home.
+var knownSockets = []string{
+	".colima/*/docker.sock",     // Colima (one per profile)
+	".docker/run/docker.sock",   // Docker Desktop
+	".orbstack/run/docker.sock", // OrbStack
+	".rd/docker.sock",           // Rancher Desktop
+}
+
+// otherEngineSockets lists existing engine sockets other than the active
+// endpoint. It only checks that the files exist; it connects to nothing.
+func otherEngineSockets(home, active string) []string {
+	var out []string
+	for _, pat := range knownSockets {
+		matches, _ := filepath.Glob(filepath.Join(home, pat))
+		for _, m := range matches {
+			if info, err := os.Stat(m); err == nil && info.Mode()&os.ModeSocket != 0 && m != active {
+				out = append(out, m)
+			}
+		}
+	}
+	return out
+}
+
 // socketPath returns the filesystem path of a unix:// endpoint.
 func (e Endpoint) socketPath() (string, error) {
 	p, ok := strings.CutPrefix(e.Host, "unix://")

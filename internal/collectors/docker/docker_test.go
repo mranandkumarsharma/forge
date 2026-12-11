@@ -212,3 +212,28 @@ func TestEngineKind(t *testing.T) {
 		}
 	}
 }
+
+func TestOtherEngineSockets(t *testing.T) {
+	home, err := os.MkdirTemp("", "fh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(home)
+	os.MkdirAll(filepath.Join(home, ".colima", "default"), 0o700)
+	sock := filepath.Join(home, ".colima", "default", "docker.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	// A regular file at a known path is not a socket.
+	os.MkdirAll(filepath.Join(home, ".docker", "run"), 0o700)
+	os.WriteFile(filepath.Join(home, ".docker", "run", "docker.sock"), nil, 0o600)
+
+	if got := otherEngineSockets(home, "/var/run/docker.sock"); len(got) != 1 || got[0] != sock {
+		t.Errorf("got %v", got)
+	}
+	if got := otherEngineSockets(home, sock); len(got) != 0 {
+		t.Errorf("active socket listed as other: %v", got)
+	}
+}

@@ -85,7 +85,12 @@ A process started by an unsigned (ad-hoc signed) program sees only its own socke
 - Forge uses the Engine API directly over the unix socket, GET only, no Docker SDK. `tcp://` and `ssh://` endpoints are reported as unsupported.
 - Container health needs one inspect call per running container (at most 4 in parallel). The inspect response contains environment variables; Forge does not decode them.
 - Image sizes include shared layers, so their sum overstates disk use. Volume sizes are not measured (`/system/df` is expensive).
-- Colima 0.10.3 is installed. Engine behavior and port forwarders (`Forwarders` in the docker collector) still need to be confirmed against a running engine. Docker Desktop is untested.
+- **Colima 0.10.3 (Virtualization.Framework, virtiofs), Docker engine 29.5.2, API 1.54. Confirmed live:**
+  - Socket: `~/.colima/default/docker.sock`.
+  - On this machine Colima did **not** create a `colima` Docker context; the active context stayed `default` (`/var/run/docker.sock`, which does not exist). Forge reports the engine as unavailable (it never switches contexts) and adds a hint naming the existing Colima socket and the command to create and use a context.
+  - Published ports are held on the host by an **`ssh`** process (Colima's port-forwarding tunnel), listening on IPv4 `*`. Because users also run `ssh -L` tunnels, a listener owned by `ssh` may only be attributed to a container when its port matches one of the container's published host ports (week 3 correlation rule).
+  - Health from inspect (`healthy`), exited state, and IPv4/IPv6 bindings of the same port all decode correctly.
+- Docker Desktop is untested; its forwarder names (`com.docker.backend`, `vpnkit-bridge`) come from documentation.
 
 ## 9. Project discovery
 

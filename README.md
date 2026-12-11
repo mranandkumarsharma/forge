@@ -29,7 +29,7 @@ put both somewhere else, for example for tests or demos.
 | `forge inspect [--top N] [--json]` | done |
 | `forge ports [--udp] [--port N] [--json]` | done |
 | `forge disk [--json]` | done |
-| `forge docker [--running] [--json]` | done (Colima live test pending) |
+| `forge docker [--running] [--json]` | done (tested on Colima; Docker Desktop untested) |
 | `forge projects [--json]` | done |
 | `forge health`, `explain` | week 3 |
 | `forge history` | week 4 |
@@ -44,7 +44,8 @@ Exit codes: `0` success, `1` failure, `2` usage error.
 gofmt -l .
 go vet ./...
 go test -race ./...
-./scripts/smoke.sh   # end-to-end, runs the real binary from a shell
+./scripts/smoke.sh   # end-to-end, runs the real binary from a shell;
+                     # includes Docker checks when the docker CLI reaches an engine
 ```
 
 Run the built binary directly from a terminal. Under `go run`, macOS hides

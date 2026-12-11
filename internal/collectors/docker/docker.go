@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -19,8 +20,8 @@ const Name = "docker"
 // ports for each engine kind. A host listener owned by one of these is the
 // engine's port forwarder, not the containerized service.
 var Forwarders = map[string][]string{
-	"docker-desktop": {"com.docker.backend", "vpnkit-bridge"},
-	"colima":         {"limactl", "ssh"},
+	"docker-desktop": {"com.docker.backend", "vpnkit-bridge"}, // from documentation; untested
+	"colima":         {"ssh", "limactl"},                      // ssh confirmed on Colima 0.10.3
 }
 
 // Collector inspects the active Docker engine.
@@ -112,7 +113,7 @@ func (c *Collector) Collect(ctx context.Context) (domain.Docker, []domain.Warnin
 
 	var v apiVersion
 	if err := cl.get(ctx, "/version", &v); err != nil {
-		return d, nil, fmt.Errorf("context %s (%s): %w", ep.Context, ep.Host, err)
+		return d, nil, fmt.Errorf("context %s (%s): %w%s", ep.Context, ep.Host, err, hint(sock))
 	}
 	d.Engine.Version, d.Engine.APIVersion = v.Version, v.APIVersion
 
@@ -163,6 +164,23 @@ func (c *Collector) Collect(ctx context.Context) (domain.Docker, []domain.Warnin
 	}
 	sort.Slice(d.Volumes, func(i, j int) bool { return d.Volumes[i].Name < d.Volumes[j].Name })
 	return d, warns, nil
+}
+
+// hint suggests fixes when the active endpoint is down but another engine's
+// socket exists, e.g. Colima running without a "colima" Docker context.
+// Forge never switches contexts itself.
+func hint(active string) string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	others := otherEngineSockets(home, active)
+	if len(others) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("; an engine socket exists at %s but the active Docker context does not use it. "+
+		"To use it: docker context create <name> --docker host=unix://%s && docker context use <name> (or set DOCKER_HOST)",
+		others[0], others[0])
 }
 
 func engineKind(ep Endpoint, info apiInfo) string {
@@ -258,7 +276,7 @@ func Probe(ctx context.Context) (domain.DockerEngine, error) {
 	}
 	var v apiVersion
 	if err := newClient(sock).get(ctx, "/version", &v); err != nil {
-		return e, err
+		return e, fmt.Errorf("%w%s", err, hint(sock))
 	}
 	e.Version, e.APIVersion = v.Version, v.APIVersion
 	var info apiInfo
