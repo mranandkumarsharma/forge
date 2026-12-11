@@ -207,7 +207,11 @@ func Plist(exe, logPath string, env map[string]string) ([]byte, error) {
 		return nil, err
 	}
 	buf.WriteString("\n")
-	return buf.Bytes(), nil
+	// launchd rejects <true></true> (bootstrap fails with "Input/output
+	// error") although plutil accepts it; it requires the self-closing form.
+	out := bytes.ReplaceAll(buf.Bytes(), []byte("<true></true>"), []byte("<true/>"))
+	out = bytes.ReplaceAll(out, []byte("<false></false>"), []byte("<false/>"))
+	return out, nil
 }
 
 // PlistPath is where the job is installed.

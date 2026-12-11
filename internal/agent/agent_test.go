@@ -50,11 +50,14 @@ func TestPlist(t *testing.T) {
 	}
 	s := string(b)
 	for _, want := range []string{"<key>Label</key>", "<string>dev.forge.agent</string>", "<string>/Users/me/bin/forge</string>",
-		"<string>agent</string>", "<string>run</string>", "<key>StartInterval</key>", "<integer>60</integer>", "<true></true>",
+		"<string>agent</string>", "<string>run</string>", "<key>StartInterval</key>", "<integer>60</integer>", "<true/>",
 		"<key>FORGE_HOME</key>", "/x &amp; y"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("plist missing %q:\n%s", want, s)
 		}
+	}
+	if strings.Contains(s, "<true></true>") {
+		t.Error("launchd rejects <true></true>; booleans must be self-closing")
 	}
 	if out, err := runPlutil(b); err != nil {
 		t.Errorf("plutil rejects the plist: %v %s", err, out)
