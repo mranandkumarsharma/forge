@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"time"
 
 	"github.com/mranandkumarsharma/forge/internal/actions"
@@ -15,7 +14,6 @@ import (
 	"github.com/mranandkumarsharma/forge/internal/discover"
 	"github.com/mranandkumarsharma/forge/internal/live"
 	"github.com/mranandkumarsharma/forge/internal/platform"
-	"github.com/mranandkumarsharma/forge/internal/runner"
 	"github.com/mranandkumarsharma/forge/internal/webui"
 )
 
@@ -57,7 +55,7 @@ func runDashboard(ctx context.Context, env *Env, args []string) int {
 		fmt.Fprintln(env.Stderr, "forge dashboard:", err)
 		return ExitFailure
 	}
-	run := &runner.Runner{LogDir: filepath.Join(home, "Library", "Logs", "Forge"), Registry: filepath.Join(paths0.DataDir, "started.json")}
+	run := newRunner(paths0)
 	planner := &actions.Planner{Engine: actions.NewEngine(s.store), OS: actions.SystemOS{}, Docker: ctl, Cleanup: scanner.Items, ExitWait: 3 * time.Second,
 		Runnables: discover.Runnables, Starter: run}
 	paths, err := platform.ResolvePaths()

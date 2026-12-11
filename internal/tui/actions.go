@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/mranandkumarsharma/forge/internal/actions"
+	"github.com/mranandkumarsharma/forge/internal/discover"
 	"github.com/mranandkumarsharma/forge/internal/launch"
 	"github.com/mranandkumarsharma/forge/internal/live"
 )
@@ -29,6 +30,14 @@ type Options struct {
 	Open   Opener
 	Editor string // preferred apps from the config file
 	Term   string
+
+	// Runnables lists a project's start commands (discover.Runnables);
+	// nil hides Start.
+	Runnables func(root string) []discover.Runnable
+	// Logs finds output of processes Forge started; nil hides their logs.
+	Logs LogSource
+	// ContainerLogs reads container output; nil hides container logs.
+	ContainerLogs func(ctx context.Context, id string, tail int) (string, error)
 }
 
 // invalidator is implemented by *live.Service: drop the cache after a change.
@@ -43,6 +52,7 @@ const (
 	modalRunning
 	modalDone
 	modalError
+	modalChoose // pick one of several start commands or logs
 )
 
 // modal is the confirmation overlay. Every change goes through it.
@@ -50,7 +60,10 @@ type modal struct {
 	kind   modalKind
 	plan   actions.Plan
 	result actions.Result
-	text   string // error or note
+	text   string // error or note; title of a pick-one list
+
+	choices []choice
+	sel     int
 }
 
 type previewMsg struct {
@@ -94,6 +107,9 @@ func (m Model) execute() (Model, tea.Cmd) {
 
 // actionKey maps a key on the current tab to an action request or an open.
 func (m Model) actionKey(key string) (Model, tea.Cmd, bool) {
+	if key == "L" && m.res != nil {
+		return m.logsKey() // reading logs changes nothing: allowed read-only
+	}
 	if m.opts.Actor == nil || m.res == nil {
 		return m, nil, false
 	}
@@ -137,6 +153,10 @@ func (m Model) actionKey(key string) (Model, tea.Cmd, bool) {
 			mm, cmd := m.preview(actions.Request{Kind: actions.ProjectStop, Project: root})
 			return mm, cmd, true
 		}
+		if key == "S" && m.opts.Runnables != nil {
+			mm, cmd := m.startKey(root)
+			return mm, cmd, true
+		}
 		target, ok := map[string]launch.Target{"e": launch.Editor, "f": launch.Finder, "t": launch.Terminal}[key]
 		if !ok || m.opts.Open == nil {
 			return m, nil, false
@@ -156,6 +176,8 @@ func (m Model) actionKey(key string) (Model, tea.Cmd, bool) {
 // modalKey handles keys while the overlay is shown. Only "y" confirms.
 func (m Model) modalKey(key string) (tea.Model, tea.Cmd) {
 	switch m.modal.kind {
+	case modalChoose:
+		return m.chooseKey(key)
 	case modalConfirm:
 		switch key {
 		case "y", "Y":
@@ -181,6 +203,8 @@ func (m Model) afterChange() tea.Cmd {
 func (m Model) viewModal() string {
 	var b strings.Builder
 	switch m.modal.kind {
+	case modalChoose:
+		return m.viewChoose()
 	case modalPreparing:
 		b.WriteString("  Preparing a preview…\n")
 	case modalError:
@@ -233,7 +257,24 @@ func (m Model) actionHelp() string {
 	case tabContainers:
 		return " · x stop · R restart · S start"
 	case tabProjects:
-		return " · x stop project · e editor · f Finder · t Terminal"
+		h := " · x stop"
+		if m.opts.Runnables != nil {
+			h += " · S start"
+		}
+		return h + " · e editor · f Finder · t Terminal"
+	}
+	return ""
+}
+
+// logHelp offers L where the current tab has logs to show.
+func (m Model) logHelp() string {
+	on := map[tab]bool{
+		tabProcesses:  m.opts.Logs != nil,
+		tabContainers: m.opts.ContainerLogs != nil,
+		tabProjects:   m.opts.Logs != nil || m.opts.ContainerLogs != nil,
+	}[m.tab]
+	if on {
+		return " · L logs"
 	}
 	return ""
 }

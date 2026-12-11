@@ -13,6 +13,7 @@ type Paths struct {
 	ConfigFile string `json:"config_file"`
 	DataDir    string `json:"data_dir"`
 	Database   string `json:"database"`
+	LogDir     string `json:"log_dir"` // output of processes Forge starts
 }
 
 // EnvHome overrides every Forge location. Used by tests and demos so they
@@ -22,7 +23,8 @@ const EnvHome = "FORGE_HOME"
 // ResolvePaths returns Forge's file locations.
 //
 // Default: config in ~/.config/forge/config.yaml, data in
-// ~/Library/Application Support/Forge. With FORGE_HOME set, both live under it.
+// ~/Library/Application Support/Forge, logs in ~/Library/Logs/Forge. With
+// FORGE_HOME set, all of them live under it.
 func ResolvePaths() (Paths, error) {
 	if h := os.Getenv(EnvHome); h != "" {
 		abs, err := filepath.Abs(h)
@@ -33,6 +35,7 @@ func ResolvePaths() (Paths, error) {
 			ConfigFile: filepath.Join(abs, "config.yaml"),
 			DataDir:    filepath.Join(abs, "data"),
 			Database:   filepath.Join(abs, "data", "forge.db"),
+			LogDir:     filepath.Join(abs, "logs"),
 		}, nil
 	}
 	home, err := os.UserHomeDir()
@@ -44,6 +47,7 @@ func ResolvePaths() (Paths, error) {
 		ConfigFile: filepath.Join(home, ".config", "forge", "config.yaml"),
 		DataDir:    data,
 		Database:   filepath.Join(data, "forge.db"),
+		LogDir:     filepath.Join(home, "Library", "Logs", "Forge"),
 	}, nil
 }
 

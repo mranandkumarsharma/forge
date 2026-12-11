@@ -35,7 +35,7 @@ restart, free a port, clean up) — always after a preview and a confirmation.
 | MVP (product_definition.md §12, 12 criteria) | Done, all pass — evidence in `docs/acceptance.md` |
 | Interactive features (actions, project home, zero-config health, cleanup, notifications) | Done |
 | Start projects + logs, HTTP health checks, per-project usage, menu bar app | Done |
-| `forge top` actions (stop / free port / container / open) | Done; **Start and Logs not yet in `forge top`** |
+| `forge top` actions (stop / free port / container / start project / open) + log pane | Done |
 | Signed release, Homebrew | **Blocked**: needs Apple Developer ID; Homebrew needs public repo or token |
 | Docker Desktop / OrbStack | **Untested** (only Colima 0.10.3 + Docker 29.5.2 tested) |
 | CI | GitHub Actions; last confirmed green run was `0b70fae`. The run for `ae2b169` was in progress at handoff — check with `gh run list --limit 1` |
@@ -54,7 +54,7 @@ Branches: `main` (all work). `phase0-foundation` is kept identical to `main`
 - Config: `~/.config/forge/config.yaml` (defaults; **no expectations configured yet** — the user
   should Watch services from the dashboard's Projects tab).
 - Database: `~/Library/Application Support/Forge/forge.db` (schema version 7).
-- Logs of processes Forge starts: `~/Library/Logs/Forge/<project>-<name>.log`.
+- Logs of processes Forge starts: `~/Library/Logs/Forge/<project>-<name>.log` (`$FORGE_HOME/logs` when set).
 - Docker: Colima, context `colima` active (the user created it). No containers at handoff.
 - ForgeBar (menu bar app) is **built but not installed** (`make menubar-install` to install).
 - Node v26 / npm 11 via nvm; Go 1.27.5 (Homebrew); Swift 6.4 (Xcode CLT).
@@ -251,8 +251,8 @@ incremental vacuum.
 ## 11. Recommended next work (in order)
 
 1. **Confirm CI for `ae2b169`** (`gh run list --limit 1`); fix if red.
-2. **Start + Logs in `forge top`** (planner already supports `project.start`; runner registry
-   gives log paths; add keys on the Projects tab and a log pane).
+2. ~~Start + Logs in `forge top`~~ — done: `S` on Projects (chooser when several commands),
+   `L` on Processes/Containers/Projects opens a following log pane (works with `--read-only`).
 3. **Docker Desktop and OrbStack testing** — verify forwarder process names in
    `docker.Forwarders` (`com.docker.backend`, OrbStack unknown) and port attribution.
 4. **Signed + notarized build and a Homebrew tap** — needs an Apple Developer ID and a decision

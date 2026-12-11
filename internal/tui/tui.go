@@ -73,7 +73,8 @@ type Model struct {
 
 	opts  Options
 	modal modal
-	note  string // one-line status after an open, shown in the title bar
+	logs  *logPane // open log view, if any
+	note  string   // one-line status after an open, shown in the title bar
 }
 
 // New returns a model that refreshes every interval. Pass Options with an
@@ -127,10 +128,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.tick()
 	case tickMsg:
 		m.loading = true
-		return m, m.fetch()
+		return m, tea.Batch(m.fetch(), m.loadLogs())
+	case logsMsg:
+		if m.logs != nil && m.logs.target == msg.target {
+			m.logs.text, m.logs.err, m.logs.loaded = msg.text, msg.err, true
+		}
+		return m, nil
 	case tea.KeyPressMsg:
 		if m.modal.kind != modalNone {
 			return m.modalKey(msg.String())
+		}
+		if m.logs != nil {
+			return m.logPaneKey(msg.String())
 		}
 		return m.key(msg)
 	case previewMsg:
@@ -402,7 +411,14 @@ func (m Model) helpBar() string {
 	if m.modal.kind == modalConfirm {
 		return styleBar.Render(" y confirm · n cancel")
 	}
-	h := " q quit · tab/1-6 switch · ↑↓ move · / filter · r refresh" + m.actionHelp()
+	if m.modal.kind == modalNone && m.logs != nil {
+		follow := "following"
+		if m.logs.fromEnd > 0 {
+			follow = fmt.Sprintf("%d lines up · G follow", m.logs.fromEnd)
+		}
+		return styleDim.Render(" esc close · ↑↓ scroll · b/space page · g top · r reload · " + follow)
+	}
+	h := " q quit · tab/1-6 switch · ↑↓ move · / filter · r refresh" + m.actionHelp() + m.logHelp()
 	switch {
 	case m.tab == tabProcesses:
 		h += " · s sort (" + sortNames[m.sort] + ")"
@@ -420,6 +436,9 @@ func (m Model) helpBar() string {
 func (m Model) body() string {
 	if m.modal.kind != modalNone {
 		return m.viewModal()
+	}
+	if m.logs != nil {
+		return m.viewLogs()
 	}
 	if m.res == nil {
 		if m.err != nil {

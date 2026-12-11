@@ -11,8 +11,10 @@ import (
 
 	"github.com/mranandkumarsharma/forge/internal/actions"
 	"github.com/mranandkumarsharma/forge/internal/collectors/docker"
+	"github.com/mranandkumarsharma/forge/internal/discover"
 	"github.com/mranandkumarsharma/forge/internal/launch"
 	"github.com/mranandkumarsharma/forge/internal/live"
+	"github.com/mranandkumarsharma/forge/internal/platform"
 	"github.com/mranandkumarsharma/forge/internal/tui"
 )
 
@@ -46,14 +48,20 @@ func runTop(ctx context.Context, env *Env, args []string) int {
 
 	svc := live.New(s.cfg, s.store, "top")
 	svc.MinInterval = *interval
-	opts := tui.Options{}
+	paths, err := platform.ResolvePaths()
+	if err != nil {
+		fmt.Fprintln(env.Stderr, "forge top:", err)
+		return ExitFailure
+	}
+	ctl := docker.NewControl()
+	run := newRunner(paths)
+	// Logs only read; they stay available with --read-only.
+	opts := tui.Options{Logs: run, ContainerLogs: ctl.ContainerLogs}
 	if !*readOnly {
-		opts = tui.Options{
-			Actor:  &actions.Planner{Engine: actions.NewEngine(s.store), OS: actions.SystemOS{}, Docker: docker.NewControl(), ExitWait: 3 * time.Second},
-			Open:   launch.Open,
-			Editor: s.cfg.Editor,
-			Term:   s.cfg.Terminal,
-		}
+		opts.Actor = &actions.Planner{Engine: actions.NewEngine(s.store), OS: actions.SystemOS{}, Docker: ctl, ExitWait: 3 * time.Second,
+			Runnables: discover.Runnables, Starter: run}
+		opts.Open, opts.Editor, opts.Term = launch.Open, s.cfg.Editor, s.cfg.Terminal
+		opts.Runnables = discover.Runnables
 	}
 	p := tea.NewProgram(tui.New(svc, *interval, version(), opts), tea.WithContext(ctx), tea.WithOutput(out))
 	if _, err := p.Run(); err != nil && ctx.Err() == nil {

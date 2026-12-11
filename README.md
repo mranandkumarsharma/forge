@@ -77,7 +77,7 @@ make install                  # builds and installs ~/bin/forge (safe for a runn
 | `forge health [--json]` | done |
 | `forge explain <id> [--json]` | done (accepts the short ID after the colon) |
 | `forge history [--since 24h\|7d] [--json]` | done |
-| `forge top [--interval 2s] [--read-only]` | done (tab/1-6 switch, / filter, s sort; actions: x stop, X force stop, x free port, R/S restart/start container, e/f/t open project; y confirms) |
+| `forge top [--interval 2s] [--read-only]` | done (tab/1-6 switch, / filter, s sort; actions: x stop, X force stop, x free port, R/S restart/start container, S start project, e/f/t open project; y confirms; L logs of started processes and containers, also with --read-only) |
 | `forge dashboard [--port N] [--no-open]` | done (projects home, actions with confirmation, cleanup, activity, history charts) |
 | `forge agent install\|uninstall\|status\|test` | done (background notifications) |
 

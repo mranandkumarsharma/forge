@@ -218,7 +218,7 @@ func (p *Planner) previewStart(req Request, res live.Result) (Plan, error) {
 		warns = append(warns, "This project already has servers running: "+strings.Join(running, ", ")+". Starting another may fail on a busy port.")
 	}
 	if rn.Kind == "process" {
-		warns = append(warns, "Runs in the background and keeps running after the dashboard closes. Stop it from the project card.")
+		warns = append(warns, "Runs in the background and keeps running after Forge closes. Stop it with Stop project.")
 	}
 	desc := fmt.Sprintf("Run `%s` in %s (from %s); output to %s", rn.Display, filepath.Base(root), rn.Source, p.Starter.LogPath(rn))
 	st := step{
