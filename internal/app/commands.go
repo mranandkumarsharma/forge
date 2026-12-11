@@ -35,15 +35,17 @@ func exitFor(snap store.Snapshot, saved bool) int {
 
 // InspectReport is the JSON shape of `forge inspect --json`.
 type InspectReport struct {
-	SnapshotID   int64                 `json:"snapshot_id"`
-	TakenAt      time.Time             `json:"taken_at"`
-	Host         *domain.Host          `json:"host"`
-	ProcessCount int                   `json:"process_count"`
-	TopCPU       []ProcessView         `json:"top_cpu"`
-	TopMemory    []ProcessView         `json:"top_memory"`
-	Listeners    []ListenerView        `json:"tcp_listeners"`
-	Filesystems  []domain.Filesystem   `json:"filesystems"`
-	Collectors   []domain.CollectorRun `json:"collectors"`
+	SnapshotID   int64               `json:"snapshot_id"`
+	TakenAt      time.Time           `json:"taken_at"`
+	Host         *domain.Host        `json:"host"`
+	ProcessCount int                 `json:"process_count"`
+	TopCPU       []ProcessView       `json:"top_cpu"`
+	TopMemory    []ProcessView       `json:"top_memory"`
+	Listeners    []ListenerView      `json:"tcp_listeners"`
+	Filesystems  []domain.Filesystem `json:"filesystems"`
+	// Containers are the running containers; nil if Docker is unavailable.
+	Containers []domain.Container    `json:"running_containers"`
+	Collectors []domain.CollectorRun `json:"collectors"`
 }
 
 func runInspect(ctx context.Context, env *Env, args []string) int {
@@ -63,7 +65,7 @@ func runInspect(ctx context.Context, env *Env, args []string) int {
 	}
 	defer s.close()
 
-	snap := gather(ctx, "inspect", plan{host: true, processes: true, cpu: true, ports: true, mounts: true})
+	snap := gather(ctx, "inspect", plan{host: true, processes: true, cpu: true, ports: true, mounts: true, docker: true})
 	id, saved := s.save(ctx, env, "inspect", snap)
 
 	names := userNames{}
@@ -82,6 +84,12 @@ func runInspect(ctx context.Context, env *Env, args []string) int {
 		Filesystems: snap.Filesystems,
 		Collectors:  snap.Runs,
 	}
+	if snap.Docker != nil {
+		rep.Containers = runningOnly(snap.Docker.Containers)
+		if rep.Containers == nil {
+			rep.Containers = []domain.Container{}
+		}
+	}
 	if *asJSON {
 		if err := output.JSON(env.Stdout, "inspect", rep); err != nil {
 			return ExitFailure
@@ -99,6 +107,12 @@ func runInspect(ctx context.Context, env *Env, args []string) int {
 	printProcesses(w, "Top by memory (resident)", rep.TopMemory)
 	fmt.Fprintln(w, "\nListening TCP ports")
 	printListeners(w, rep.Listeners)
+	if rep.Containers != nil {
+		fmt.Fprintf(w, "\nRunning containers (%d)\n", len(rep.Containers))
+		if len(rep.Containers) > 0 {
+			printContainers(w, rep.Containers)
+		}
+	}
 	fmt.Fprintln(w, "\nVolumes")
 	printFilesystems(w, rep.Filesystems)
 	printRuns(w, rep.Collectors)

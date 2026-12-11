@@ -58,7 +58,7 @@ func TestInspectJSON(t *testing.T) {
 			t.Error("top memory not sorted descending")
 		}
 	}
-	if len(rep.Collectors) != 4 {
+	if len(rep.Collectors) != 5 { // host, processes, ports, filesystems, docker
 		t.Errorf("collectors = %+v", rep.Collectors)
 	}
 }

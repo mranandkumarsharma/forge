@@ -66,15 +66,3 @@ func TestExitedProcess(t *testing.T) {
 		t.Errorf("err = %v, want ESRCH", err)
 	}
 }
-
-func TestHostCPUTicks(t *testing.T) {
-	a, err := HostCPUTicks()
-	if err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(50 * time.Millisecond)
-	b, _ := HostCPUTicks()
-	if b.Total() <= a.Total() {
-		t.Errorf("ticks did not advance: %+v -> %+v", a, b)
-	}
-}

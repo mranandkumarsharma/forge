@@ -23,10 +23,8 @@ func TestLayoutMatchesSDK(t *testing.T) {
 		{"sizeof proc_vnodepathinfo", SizeofVnodePathInfo, int(sdk.SizeofVnodePathInfo)},
 		{"offset pvi_cdir.vip_path", OffsetCdirPath, int(sdk.OffsetCdirPath)},
 		{"MAXPATHLEN", MaxPathLen, sdk.MaxPathLen},
-		{"HOST_CPU_LOAD_INFO_COUNT", hostCPULoadInfoCount, sdk.HostCPULoadInfoCount},
 		{"PROC_PIDTASKINFO", procPIDTaskInfo, sdk.ProcPIDTaskInfo},
 		{"PROC_PIDVNODEPATHINFO", procPIDVnodePathInfo, sdk.ProcPIDVnodePathInfo},
-		{"HOST_CPU_LOAD_INFO", hostCPULoadInfo, sdk.HostCPULoadInfo},
 		{"PROC_PIDPATHINFO_MAXSIZE", procPIDPathInfoMaxSize, sdk.ProcPIDPathInfoMaxSize},
 	}
 	for _, c := range checks {

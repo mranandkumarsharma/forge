@@ -17,6 +17,5 @@ func osSources() sources {
 		memTotal:  func() (uint64, error) { return 0, err },
 		memLevel:  func() (int, error) { return 0, err },
 		pressure:  func() (int, error) { return 0, err },
-		ticks:     func() (cpuTicks, error) { return cpuTicks{}, err },
 	}
 }

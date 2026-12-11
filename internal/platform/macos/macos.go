@@ -19,8 +19,6 @@ import (
 const (
 	procPIDTaskInfo        = 4 // PROC_PIDTASKINFO
 	procPIDVnodePathInfo   = 9 // PROC_PIDVNODEPATHINFO
-	hostCPULoadInfo        = 3 // HOST_CPU_LOAD_INFO
-	hostCPULoadInfoCount   = 4 // CPU_STATE_MAX natural_t values
 	procPIDPathInfoMaxSize = 4 * 1024
 
 	// SizeofTaskInfo is sizeof(struct proc_taskinfo).
@@ -38,9 +36,6 @@ type lib struct {
 	procPidpath      func(pid int32, buf unsafe.Pointer, size uint32) int32
 	errnoPtr         func() *int32
 	machTimebaseInfo func(info unsafe.Pointer) int32
-	machHostSelf     func() uint32
-	hostStatistics   func(host uint32, flavor int32, info unsafe.Pointer, count *uint32) int32
-	host             uint32
 	timebaseNumer    uint64
 	timebaseDenom    uint64
 }
@@ -68,8 +63,6 @@ var load = sync.OnceValues(func() (*lib, error) {
 		{&l.procPidpath, "proc_pidpath"},
 		{&l.errnoPtr, "__error"},
 		{&l.machTimebaseInfo, "mach_timebase_info"},
-		{&l.machHostSelf, "mach_host_self"},
-		{&l.hostStatistics, "host_statistics"},
 	} {
 		if err := reg(b.fn, b.name); err != nil {
 			return nil, err
@@ -80,8 +73,6 @@ var load = sync.OnceValues(func() (*lib, error) {
 		return nil, fmt.Errorf("mach_timebase_info failed: %d", kr)
 	}
 	l.timebaseNumer, l.timebaseDenom = uint64(tb[0]), uint64(tb[1])
-	// mach_host_self returns a send right; acquire it once per process.
-	l.host = l.machHostSelf()
 	return l, nil
 })
 
@@ -170,32 +161,6 @@ func ExePath(pid int) (string, error) {
 		return "", syscall.Errno(*l.errnoPtr())
 	}
 	return string(buf[:n]), nil
-}
-
-// CPUTicks are cumulative host CPU ticks since boot, summed over all CPUs.
-type CPUTicks struct {
-	User, System, Idle, Nice uint64
-}
-
-// Busy returns non-idle ticks.
-func (t CPUTicks) Busy() uint64 { return t.User + t.System + t.Nice }
-
-// Total returns all ticks.
-func (t CPUTicks) Total() uint64 { return t.Busy() + t.Idle }
-
-// HostCPUTicks returns host_statistics(HOST_CPU_LOAD_INFO).
-func HostCPUTicks() (CPUTicks, error) {
-	l, err := load()
-	if err != nil {
-		return CPUTicks{}, err
-	}
-	var info [hostCPULoadInfoCount]uint32
-	count := uint32(hostCPULoadInfoCount)
-	if kr := l.hostStatistics(l.host, hostCPULoadInfo, unsafe.Pointer(&info), &count); kr != 0 {
-		return CPUTicks{}, fmt.Errorf("host_statistics: kern_return %d", kr)
-	}
-	// Order: CPU_STATE_USER, CPU_STATE_SYSTEM, CPU_STATE_IDLE, CPU_STATE_NICE.
-	return CPUTicks{User: uint64(info[0]), System: uint64(info[1]), Idle: uint64(info[2]), Nice: uint64(info[3])}, nil
 }
 
 func cString(b []byte) string {

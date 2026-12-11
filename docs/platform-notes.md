@@ -72,14 +72,26 @@ A process started by an unsigned (ad-hoc signed) program sees only its own socke
 ## 6. Memory and host CPU
 
 - Total memory: `hw.memsize`. Available memory: `kern.memorystatus_level` (the kernel's percentage of memory available) times total. Pressure: `vm.memory_pressure`. There is no sysctl for inactive pages, so a page-count estimate would need `host_statistics64`. The kernel's own figure is preferred.
-- Host CPU %: `host_statistics(HOST_CPU_LOAD_INFO)` ticks, sampled twice.
+- Host CPU %: **not** from `host_statistics(HOST_CPU_LOAD_INFO)`. Those tick counters are updated in bursts about once per second (observed: +1,371 ticks after 982 ms, then no change for several 20 ms polls), so a 500 ms sample often reads zero change. Host CPU is instead the sum of per-process CPU over the sampling interval divided by the logical CPU count. This excludes the kernel and processes that exit during sampling, so it slightly understates utilization.
 - Per-process CPU time from `proc_pidinfo` is in mach time units (ticks on Apple silicon) and is converted with `mach_timebase_info`. A test checks that 100 ms of busy-looping registers as roughly 100 ms.
 
 ## 7. Volumes
 
 `/` is the sealed, read-only system volume. User data lives on `/System/Volumes/Data`, which is marked `nobrowse`. Forge always shows both, plus any browsable non-pseudo filesystem, and hides other `nobrowse` system volumes (VM, Preboot, Update, …). APFS volumes in one container share free space.
 
-## 8. Not yet tested
+## 8. Docker contexts
+
+- The active endpoint is resolved like the docker CLI does: `DOCKER_HOST`, then `DOCKER_CONTEXT`, then `currentContext` in `~/.docker/config.json` (or `$DOCKER_CONFIG`), then `unix:///var/run/docker.sock`. Named context metadata is read from `contexts/meta/<sha256(name)>/meta.json`. Forge never changes the active context.
+- Forge uses the Engine API directly over the unix socket, GET only, no Docker SDK. `tcp://` and `ssh://` endpoints are reported as unsupported.
+- Container health needs one inspect call per running container (at most 4 in parallel). The inspect response contains environment variables; Forge does not decode them.
+- Image sizes include shared layers, so their sum overstates disk use. Volume sizes are not measured (`/system/df` is expensive).
+- Colima 0.10.3 is installed. Engine behavior and port forwarders (`Forwarders` in the docker collector) still need to be confirmed against a running engine. Docker Desktop is untested.
+
+## 9. Project discovery
+
+- `__MACOSX` folders (from macOS zip archives) mirror the archived tree with AppleDouble files, including fake `.git` directories. They are always skipped.
+
+## 10. Not yet tested
 
 - Docker Desktop and Colima port forwarder processes (no engine installed).
 - Behavior on Intel Macs and older macOS versions.

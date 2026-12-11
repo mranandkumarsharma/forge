@@ -73,9 +73,9 @@ func doctor(ctx context.Context) DoctorReport {
 		return finish(rep)
 	}
 	rep.Checks = append(rep.Checks, checkConfig(paths.ConfigFile), checkDatabase(ctx, paths.Database))
-	rep.Checks = append(rep.Checks, checkSockets(), Check{
+	rep.Checks = append(rep.Checks, checkSockets(), dockerCheck(ctx), Check{
 		Name: "collectors", Status: CheckInfo,
-		Summary: "host, processes, ports, filesystems, directories available; docker and projects planned",
+		Summary: "host, processes, ports, filesystems, directories, docker, projects",
 	})
 	return finish(rep)
 }

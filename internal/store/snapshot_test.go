@@ -37,6 +37,12 @@ func sample() Snapshot {
 		},
 		Filesystems: []domain.Filesystem{{MountPoint: "/", Device: "/dev/disk3s1", Type: "apfs", TotalBytes: 100, UsedBytes: 50, AvailableBytes: 50}},
 		Dirs:        []domain.DirUsage{{Path: "/tmp/x", AllocatedBytes: 4096, Files: 1, Complete: true}},
+		Docker: &domain.Docker{
+			Engine:     domain.DockerEngine{Context: "colima", Endpoint: "unix:///x.sock", Kind: "colima", Version: "27"},
+			Containers: []domain.Container{{ID: "abc", Name: "web", Image: "nginx", State: "running", Ports: []domain.PortBinding{{HostPort: 8080, ContainerPort: 80, Protocol: domain.TCP}}}},
+			Images:     []domain.Image{{ID: "i", SizeBytes: 100}},
+		},
+		Projects: []domain.Project{{Root: "/Users/me/code/app", Markers: []string{".git", "go.mod"}}},
 		Runs: []domain.CollectorRun{
 			{Collector: "processes", Status: domain.RunPartial, Warnings: []domain.Warning{{Kind: domain.WarnPermissionDenied, Message: "x"}}},
 			{Collector: "docker", Status: domain.RunFailed, FailKind: domain.WarnUnavailable, Error: "no daemon"},
@@ -64,6 +70,7 @@ func TestSaveSnapshot(t *testing.T) {
 	for table, want := range map[string]int{
 		"process_snapshots": 2, "listening_ports": 2, "host_snapshots": 1,
 		"filesystem_snapshots": 1, "dir_usage": 1, "collector_runs": 2,
+		"docker_engine_snapshots": 1, "container_snapshots": 1, "projects": 1,
 	} {
 		if got := count(t, s, table); got != want {
 			t.Errorf("%s: %d rows, want %d", table, got, want)
@@ -80,6 +87,29 @@ func TestSaveSnapshot(t *testing.T) {
 	s.DB().QueryRow(`SELECT process_start FROM listening_ports WHERE port=3000`).Scan(&start)
 	if start != int64(1_700_000_000_000) {
 		t.Errorf("process_start = %v", start)
+	}
+}
+
+func TestProjectsUpsert(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "forge.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	snap := sample()
+	snap.TakenAt = time.UnixMilli(1000)
+	s.SaveSnapshot(ctx, snap)
+	snap.TakenAt = time.UnixMilli(2000)
+	snap.Projects[0].Markers = []string{".git"}
+	if _, err := s.SaveSnapshot(ctx, snap); err != nil {
+		t.Fatal(err)
+	}
+	var first, last int64
+	var markers string
+	s.DB().QueryRow(`SELECT first_seen, last_seen, markers FROM projects`).Scan(&first, &last, &markers)
+	if first != 1000 || last != 2000 || markers != `[".git"]` || count(t, s, "projects") != 1 {
+		t.Errorf("first=%d last=%d markers=%s", first, last, markers)
 	}
 }
 

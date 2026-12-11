@@ -90,3 +90,77 @@ type DirUsage struct {
 	Unreadable int    `json:"unreadable"`
 	StopReason string `json:"stop_reason,omitempty"`
 }
+
+// Project is a directory identified as a development project.
+type Project struct {
+	Root string `json:"root"`
+	// Markers are the files that identified the project, e.g. ".git", "go.mod".
+	Markers []string `json:"markers"`
+}
+
+// DockerEngine describes the engine behind the active Docker context.
+type DockerEngine struct {
+	Context    string `json:"context"`
+	Endpoint   string `json:"endpoint"`
+	Kind       string `json:"kind"` // docker-desktop | colima | other
+	Version    string `json:"version"`
+	APIVersion string `json:"api_version"`
+	OS         string `json:"os"` // engine's reported operating system
+}
+
+// PortBinding is a container port published on the host.
+type PortBinding struct {
+	HostIP        string   `json:"host_ip"`
+	HostPort      int      `json:"host_port"`
+	ContainerPort int      `json:"container_port"`
+	Protocol      Protocol `json:"protocol"`
+}
+
+// Mount is a container mount. Source is a host path for bind mounts.
+type Mount struct {
+	Type        string `json:"type"` // bind | volume | tmpfs
+	Source      string `json:"source"`
+	Destination string `json:"destination"`
+	ReadWrite   bool   `json:"read_write"`
+}
+
+// Container is a container's metadata. Environment variables are never read.
+type Container struct {
+	ID     string `json:"id"` // full ID
+	Name   string `json:"name"`
+	Image  string `json:"image"`
+	State  string `json:"state"`  // running | exited | paused | ...
+	Status string `json:"status"` // engine's human-readable status
+	// Health is nil when the container defines no health check.
+	Health  *string       `json:"health"`
+	Ports   []PortBinding `json:"ports"`
+	Mounts  []Mount       `json:"mounts"`
+	Created time.Time     `json:"created"`
+	// Compose labels, when the container belongs to a Compose project.
+	ComposeProject    string `json:"compose_project,omitempty"`
+	ComposeService    string `json:"compose_service,omitempty"`
+	ComposeWorkingDir string `json:"compose_working_dir,omitempty"`
+}
+
+// Image is a local image. SizeBytes includes shared layers.
+type Image struct {
+	ID        string    `json:"id"`
+	Tags      []string  `json:"tags"`
+	SizeBytes uint64    `json:"size_bytes"`
+	Created   time.Time `json:"created"`
+}
+
+// Volume is a named volume. Its disk usage is not measured.
+type Volume struct {
+	Name           string `json:"name"`
+	Driver         string `json:"driver"`
+	ComposeProject string `json:"compose_project,omitempty"`
+}
+
+// Docker is everything observed from one engine.
+type Docker struct {
+	Engine     DockerEngine `json:"engine"`
+	Containers []Container  `json:"containers"`
+	Images     []Image      `json:"images"`
+	Volumes    []Volume     `json:"volumes"`
+}

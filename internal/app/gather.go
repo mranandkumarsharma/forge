@@ -8,10 +8,12 @@ import (
 	"time"
 
 	"github.com/mranandkumarsharma/forge/internal/collectors"
+	"github.com/mranandkumarsharma/forge/internal/collectors/docker"
 	"github.com/mranandkumarsharma/forge/internal/collectors/filesystem"
 	"github.com/mranandkumarsharma/forge/internal/collectors/host"
 	"github.com/mranandkumarsharma/forge/internal/collectors/network"
 	"github.com/mranandkumarsharma/forge/internal/collectors/process"
+	"github.com/mranandkumarsharma/forge/internal/collectors/projects"
 	"github.com/mranandkumarsharma/forge/internal/config"
 	"github.com/mranandkumarsharma/forge/internal/domain"
 	"github.com/mranandkumarsharma/forge/internal/platform"
@@ -29,6 +31,8 @@ type plan struct {
 	ports     bool
 	mounts    bool
 	dirs      []string
+	docker    bool
+	projects  *projects.Options
 }
 
 // gather runs the planned collectors concurrently and returns a snapshot.
@@ -37,7 +41,7 @@ func gather(ctx context.Context, command string, p plan) store.Snapshot {
 	var tasks []collectors.Task
 
 	if p.host {
-		c := host.New(cpuSample)
+		c := host.New()
 		tasks = append(tasks, collectors.Task{Name: host.Name, Timeout: 3 * time.Second,
 			Fn: func(ctx context.Context) (int, []domain.Warning, error) {
 				h, w, err := c.Collect(ctx)
@@ -89,7 +93,32 @@ func gather(ctx context.Context, command string, p plan) store.Snapshot {
 			}})
 	}
 
+	if p.docker {
+		c := docker.New()
+		tasks = append(tasks, collectors.Task{Name: docker.Name, Timeout: 5 * time.Second,
+			Fn: func(ctx context.Context) (int, []domain.Warning, error) {
+				d, w, err := c.Collect(ctx)
+				if err != nil {
+					return 0, nil, err
+				}
+				snap.Docker = &d
+				return len(d.Containers), w, nil
+			}})
+	}
+	if p.projects != nil {
+		opts := *p.projects
+		tasks = append(tasks, collectors.Task{Name: projects.Name, Timeout: opts.Budget + 2*time.Second,
+			Fn: func(ctx context.Context) (int, []domain.Warning, error) {
+				ps, w, err := projects.Discover(ctx, opts)
+				snap.Projects = ps
+				return len(ps), w, err
+			}})
+	}
+
 	snap.Runs = collectors.NewRunner().Run(ctx, tasks)
+	if p.cpu {
+		host.HostCPUFromProcesses(snap.Host, snap.Processes)
+	}
 	return snap
 }
 
@@ -121,6 +150,12 @@ func openSession(ctx context.Context, env *Env, name string) (*session, bool) {
 }
 
 func (s *session) close() { s.store.Close() }
+
+// projectOptions builds discovery options from configuration.
+func (s *session) projectOptions() *projects.Options {
+	p := s.cfg.Projects
+	return &projects.Options{Roots: p.Roots, MaxDepth: p.MaxDepth, Exclude: p.Exclude, Budget: 5 * time.Second}
+}
 
 // save persists the snapshot. Output has already been printed, so a failure
 // is reported on stderr and turns the exit code into a failure.

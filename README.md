@@ -4,7 +4,7 @@ Local, read-only observability for your macOS developer environment: what is
 running, which project owns it, what is using your resources, and why a local
 service is unhealthy.
 
-Status: week 1 (local visibility). See `product_definition.md`, `architecture.md`,
+Status: week 2 (developer environment discovery). See `product_definition.md`, `architecture.md`,
 and `docs/platform-notes.md`.
 
 ## Build
@@ -29,7 +29,8 @@ put both somewhere else, for example for tests or demos.
 | `forge inspect [--top N] [--json]` | done |
 | `forge ports [--udp] [--port N] [--json]` | done |
 | `forge disk [--json]` | done |
-| `forge docker`, `projects` | week 2 |
+| `forge docker [--running] [--json]` | done (Colima live test pending) |
+| `forge projects [--json]` | done |
 | `forge health`, `explain` | week 3 |
 | `forge history` | week 4 |
 | `forge top` (live terminal dashboard) | week 5 |

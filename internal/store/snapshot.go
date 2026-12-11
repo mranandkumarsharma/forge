@@ -20,6 +20,8 @@ type Snapshot struct {
 	Listeners   []domain.Listener
 	Filesystems []domain.Filesystem
 	Dirs        []domain.DirUsage
+	Docker      *domain.Docker
+	Projects    []domain.Project
 	Runs        []domain.CollectorRun
 }
 
@@ -42,7 +44,7 @@ func (s *Store) SaveSnapshot(ctx context.Context, snap Snapshot) (int64, error) 
 	}
 
 	steps := []func(context.Context, *sql.Tx, int64, Snapshot) error{
-		saveRuns, saveHost, saveProcesses, saveListeners, saveFilesystems, saveDirs,
+		saveRuns, saveHost, saveProcesses, saveListeners, saveFilesystems, saveDirs, saveDocker, saveProjects,
 	}
 	for _, step := range steps {
 		if err := step(ctx, tx, id, snap); err != nil {
@@ -147,6 +149,46 @@ func saveDirs(ctx context.Context, tx *sql.Tx, id int64, s Snapshot) error {
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`, len(s.Dirs), func(i int) []any {
 			d := s.Dirs[i]
 			return []any{id, d.Path, int64(d.AllocatedBytes), d.Files, d.Complete, d.Unreadable, nullStr(d.StopReason)}
+		})
+}
+
+func saveDocker(ctx context.Context, tx *sql.Tx, id int64, s Snapshot) error {
+	d := s.Docker
+	if d == nil {
+		return nil
+	}
+	var imgBytes uint64
+	for _, im := range d.Images {
+		imgBytes += im.SizeBytes
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO docker_engine_snapshots(snapshot_id, context, endpoint, kind, version, images, image_bytes, volumes)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, d.Engine.Context, d.Engine.Endpoint, d.Engine.Kind, d.Engine.Version,
+		len(d.Images), int64(imgBytes), len(d.Volumes)); err != nil {
+		return fmt.Errorf("inserting docker engine: %w", err)
+	}
+	return insertMany(ctx, tx, "container_snapshots",
+		`INSERT OR IGNORE INTO container_snapshots(snapshot_id, docker_context, container_id, name, image, state, health, ports,
+		   status, mounts, compose_project, compose_service, compose_working_dir)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, len(d.Containers), func(i int) []any {
+			c := d.Containers[i]
+			ports, _ := json.Marshal(c.Ports)
+			mounts, _ := json.Marshal(c.Mounts)
+			return []any{id, d.Engine.Context, c.ID, c.Name, c.Image, c.State, c.Health, string(ports),
+				c.Status, string(mounts), nullStr(c.ComposeProject), nullStr(c.ComposeService), nullStr(c.ComposeWorkingDir)}
+		})
+}
+
+// saveProjects upserts discovered projects. Projects are not per-snapshot:
+// first_seen and last_seen track when each root was discovered.
+func saveProjects(ctx context.Context, tx *sql.Tx, _ int64, s Snapshot) error {
+	ts := s.TakenAt.UnixMilli()
+	return insertMany(ctx, tx, "projects",
+		`INSERT INTO projects(root, markers, first_seen, last_seen) VALUES (?, ?, ?, ?)
+		 ON CONFLICT(root) DO UPDATE SET markers = excluded.markers, last_seen = excluded.last_seen`,
+		len(s.Projects), func(i int) []any {
+			p := s.Projects[i]
+			m, _ := json.Marshal(p.Markers)
+			return []any{p.Root, string(m), ts, ts}
 		})
 }
 

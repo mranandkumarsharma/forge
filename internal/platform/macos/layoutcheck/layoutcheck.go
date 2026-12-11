@@ -9,7 +9,6 @@ package layoutcheck
 #include <libproc.h>
 #include <sys/proc_info.h>
 #include <sys/param.h>
-#include <mach/mach.h>
 */
 import "C"
 
@@ -17,10 +16,9 @@ import "unsafe"
 
 // Layout holds sizes, offsets, and constants as compiled from the SDK.
 type Layout struct {
-	SizeofTaskInfo, OffsetResident, OffsetTotalUser, OffsetTotalSystem uintptr
-	SizeofVnodePathInfo, OffsetCdirPath                                uintptr
-	HostCPULoadInfoCount, ProcPIDTaskInfo, ProcPIDVnodePathInfo        int
-	HostCPULoadInfo, ProcPIDPathInfoMaxSize, MaxPathLen                int
+	SizeofTaskInfo, OffsetResident, OffsetTotalUser, OffsetTotalSystem        uintptr
+	SizeofVnodePathInfo, OffsetCdirPath                                       uintptr
+	ProcPIDTaskInfo, ProcPIDVnodePathInfo, ProcPIDPathInfoMaxSize, MaxPathLen int
 }
 
 // Get returns the SDK layout.
@@ -34,10 +32,8 @@ func Get() Layout {
 		OffsetTotalSystem:      unsafe.Offsetof(ti.pti_total_system),
 		SizeofVnodePathInfo:    unsafe.Sizeof(vp),
 		OffsetCdirPath:         unsafe.Offsetof(vp.pvi_cdir) + unsafe.Offsetof(vp.pvi_cdir.vip_path),
-		HostCPULoadInfoCount:   int(C.HOST_CPU_LOAD_INFO_COUNT),
 		ProcPIDTaskInfo:        int(C.PROC_PIDTASKINFO),
 		ProcPIDVnodePathInfo:   int(C.PROC_PIDVNODEPATHINFO),
-		HostCPULoadInfo:        int(C.HOST_CPU_LOAD_INFO),
 		ProcPIDPathInfoMaxSize: int(C.PROC_PIDPATHINFO_MAXSIZE),
 		MaxPathLen:             int(C.MAXPATHLEN),
 	}
