@@ -4,7 +4,7 @@ Local, read-only observability for your macOS developer environment: what is
 running, which project owns it, what is using your resources, and why a local
 service is unhealthy.
 
-Status: Phase 0 (foundation). See `product_definition.md`, `architecture.md`,
+Status: week 1 (local visibility). See `product_definition.md`, `architecture.md`,
 and `docs/platform-notes.md`.
 
 ## Build
@@ -25,8 +25,10 @@ put both somewhere else, for example for tests or demos.
 | Command | Status |
 |---|---|
 | `forge version` | done |
-| `forge doctor [--json]` | done (platform, config, database) |
-| `forge inspect`, `ports`, `disk` | week 1 |
+| `forge doctor [--json]` | done (platform, config, database, socket visibility) |
+| `forge inspect [--top N] [--json]` | done |
+| `forge ports [--udp] [--port N] [--json]` | done |
+| `forge disk [--json]` | done |
 | `forge docker`, `projects` | week 2 |
 | `forge health`, `explain` | week 3 |
 | `forge history` | week 4 |
@@ -39,4 +41,9 @@ Exit codes: `0` success, `1` failure, `2` usage error.
 gofmt -l .
 go vet ./...
 go test -race ./...
+./scripts/smoke.sh   # end-to-end, runs the real binary from a shell
 ```
+
+Run the built binary directly from a terminal. Under `go run`, macOS hides
+other processes' sockets from Forge (see `docs/platform-notes.md` section 4a);
+`forge doctor` warns when this happens.

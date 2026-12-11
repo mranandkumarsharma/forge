@@ -105,7 +105,7 @@ Displays:
 
 - Host resource summary.
 - Top processes by CPU and memory.
-- Listening ports and process owners where available. Without root, Forge can only attribute sockets owned by the current user; other listeners are shown with owner `unknown (permission)`.
+- Listening ports and their owning processes, for all users, without root (from the kernel socket table). If that source is unavailable, Forge falls back to the current user's sockets and says so.
 - Running containers.
 - Collector warnings.
 
@@ -385,7 +385,7 @@ Use disposable test fixtures and containers. Never perform destructive demonstra
 
 | Risk | Mitigation |
 |---|---|
-| macOS visibility restrictions | Unprivileged Forge sees only the current user's sockets and working directories; report `unknown (permission)` explicitly; do not require root |
+| macOS visibility restrictions | Without root, other users' working directories are hidden, and the kernel socket table is restricted when Forge is launched by an unsigned program; detect and report both as `unknown (permission)` or a warning; do not require root |
 | Project/process links unreliable | Working directory is often not the project (IDE launches, `npm run`, `go run`); report unlinked processes as unknown rather than guessing |
 | Docker port ownership opaque | Host listeners belong to `com.docker.backend` (Desktop) or Lima's forwarder (Colima); correlate through the Engine API |
 | Docker Desktop and Colima differences | Respect Docker contexts and test both |

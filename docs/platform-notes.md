@@ -34,23 +34,52 @@ CPU % needs two samples. With a 500 ms interval, the minimum `inspect` latency i
 
 ## 4. Listening sockets
 
-| Source | Result | Cost |
+| Source | Coverage without root | Cost |
 |---|---|---|
-| `lsof -nP -iTCP -sTCP:LISTEN -iUDP -F...` | Listeners of own processes only (7 sockets / 3 processes here) | ~40 ms |
-| `netstat -anv` | Lists sockets with `process:pid` column | ~3 ms |
+| Kernel socket table: `sysctl net.inet.{tcp,udp}.pcblist_n` | **All users' sockets with owning PID** (e.g. root's `syslogd`, `_mdnsresponder`), when not restricted (section 4a) | ~1 ms |
+| `lsof -nP -iTCP -sTCP:LISTEN -iUDP -F...` | Current user's sockets only | ~40 ms |
+| `netstat -anv` | All users' sockets with `process:pid`, **but only when not launched by an unsigned program** (section 4a); process names truncated | ~3 ms |
 
-**Open question:** this machine had no listeners owned by other users, so it is not yet confirmed whether `netstat -anv` shows (or attributes) other users' listeners without root. Re-test with a root-owned listener present (for example a Homebrew service started with `sudo brew services`).
+**Decision:** decode the kernel socket table directly. lsof is the fallback. netstat is not used.
 
-**Quirk:** `netstat -an -p tcp` prints **nothing** when launched from a Go process (even through `/bin/sh`), while it works from a shell or Python. Not caused by environment variables or stdin. Plain `netstat -anv` (no `-p`) works from Go. Use `netstat -anv` and filter `tcp*`/`udp*` rows; never `-p`.
+The `pcblist_n` records (`xinpcb_n`, `xsocket_n`, `xtcpcb_n`) are **private** XNU structs, absent from the public SDK, declared under `#pragma pack(4)`. Offsets come from the XNU sources and were confirmed on this machine against lsof (identical PIDs and ports for every TCP listener lsof can see) and known values (uid 0 for `syslogd`, `INP_IPV4`/`INP_IPV6` flags). Record lengths observed: inpcb 104, socket 104, rcvbuf/sndbuf 32, stats 136, tcpcb 204, header/trailer 24.
 
-**Decision:** `lsof` is the primary listener source (owner attribution); `netstat -anv` is a cross-check to detect listeners `lsof` could not attribute.
+**Guard:** every record's length must equal the expected size for its kind, and unknown kinds are rejected. On any mismatch Forge discards the kernel data and falls back to lsof with a warning. A future macOS that changes the layout degrades to "your sockets only" and never produces wrong owners.
+
+## 4a. Socket visibility depends on how Forge was launched
+
+Measured, not explained by Apple documentation:
+
+| Launch chain | Kernel sockets visible |
+|---|---|
+| shell → `forge` (ad-hoc signed) | all (47 of 47) |
+| shell → ad-hoc binary → `forge`, incl. `go run`, `go test` | **only the process's own** (0 of 49) |
+| shell → ad-hoc binary → `python3` → `netstat` | none |
+| shell → ad-hoc C program that `exec`s netstat (no fork) | all |
+
+A process started by an unsigned (ad-hoc signed) program sees only its own sockets, and the restriction is inherited by its descendants. The Homebrew `go` tool is ad-hoc signed, so `go run` and `go test` are always restricted. This happens with or without this session's command sandbox. It also explains the earlier "`netstat -p tcp` prints nothing from Go" quirk: it was never about `-p`.
+
+**Detection:** the table header still reports the true socket count. If fewer than half the reported sockets come back, Forge reports `ErrRestricted`, falls back to lsof, and `forge doctor` shows a `sockets` warning.
+
+**Testing consequence:** `go test` cannot exercise the unrestricted path. `scripts/smoke.sh` builds forge and runs it directly from a shell to cover it.
+
+**Open:** whether a Developer ID signed and notarized forge launched by another program is restricted. No signing identity was available on this machine.
 
 ## 5. Working directory via lsof
 
 `lsof -n -d cwd -Fpn` across all processes: ~195 ms, own processes only. Slower than purego and no better coverage. Not used.
 
-## 6. Not yet tested
+## 6. Memory and host CPU
+
+- Total memory: `hw.memsize`. Available memory: `kern.memorystatus_level` (the kernel's percentage of memory available) times total. Pressure: `vm.memory_pressure`. There is no sysctl for inactive pages, so a page-count estimate would need `host_statistics64`. The kernel's own figure is preferred.
+- Host CPU %: `host_statistics(HOST_CPU_LOAD_INFO)` ticks, sampled twice.
+- Per-process CPU time from `proc_pidinfo` is in mach time units (ticks on Apple silicon) and is converted with `mach_timebase_info`. A test checks that 100 ms of busy-looping registers as roughly 100 ms.
+
+## 7. Volumes
+
+`/` is the sealed, read-only system volume. User data lives on `/System/Volumes/Data`, which is marked `nobrowse`. Forge always shows both, plus any browsable non-pseudo filesystem, and hides other `nobrowse` system volumes (VM, Preboot, Update, …). APFS volumes in one container share free space.
+
+## 8. Not yet tested
 
 - Docker Desktop and Colima port forwarder processes (no engine installed).
 - Behavior on Intel Macs and older macOS versions.
-- `netstat -anv` attribution of other users' listeners (see section 4).

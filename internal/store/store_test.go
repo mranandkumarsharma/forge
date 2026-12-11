@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"testing/fstest"
+
+	"github.com/mranandkumarsharma/forge/migrations"
 )
 
 func TestOpenMigratesAndIsIdempotent(t *testing.T) {
@@ -20,7 +22,9 @@ func TestOpenMigratesAndIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h.SchemaVersion != 1 || h.Integrity != "ok" || h.SizeBytes == 0 {
+	ms, _ := loadMigrations(migrations.FS)
+	latest := latestVersion(ms)
+	if h.SchemaVersion != latest || h.Integrity != "ok" || h.SizeBytes == 0 {
 		t.Fatalf("health = %+v", h)
 	}
 	for _, table := range []string{"snapshots", "collector_runs", "process_snapshots", "listening_ports", "findings"} {
@@ -39,8 +43,8 @@ func TestOpenMigratesAndIsIdempotent(t *testing.T) {
 	defer s.Close()
 	var rows int
 	s.DB().QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&rows)
-	if rows != 1 {
-		t.Fatalf("schema_migrations has %d rows, want 1", rows)
+	if rows != len(ms) {
+		t.Fatalf("schema_migrations has %d rows, want %d", rows, len(ms))
 	}
 }
 
@@ -75,20 +79,20 @@ func TestFailedMigrationRollsBack(t *testing.T) {
 
 	bad := fstest.MapFS{
 		"0001_init.sql":   {Data: []byte("SELECT 1;")}, // already applied, skipped
-		"0002_good.sql":   {Data: []byte("CREATE TABLE t2(x);")},
-		"0003_broken.sql": {Data: []byte("CREATE TABLE t3(x); THIS IS NOT SQL;")},
+		"9001_good.sql":   {Data: []byte("CREATE TABLE t2(x);")},
+		"9002_broken.sql": {Data: []byte("CREATE TABLE t3(x); THIS IS NOT SQL;")},
 	}
 	if err := s.migrate(ctx, bad); err == nil {
 		t.Fatal("expected migration error")
 	}
 	v, _ := s.SchemaVersion(ctx)
-	if v != 2 {
-		t.Fatalf("version = %d, want 2 (last good migration)", v)
+	if v != 9001 {
+		t.Fatalf("version = %d, want 9001 (last good migration)", v)
 	}
 	var n int
 	s.DB().QueryRow(`SELECT count(*) FROM sqlite_master WHERE name='t3'`).Scan(&n)
 	if n != 0 {
-		t.Fatal("partial migration 0003 was not rolled back")
+		t.Fatal("partial migration 9002 was not rolled back")
 	}
 }
 

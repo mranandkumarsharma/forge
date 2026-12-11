@@ -1,0 +1,165 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/mranandkumarsharma/forge/internal/domain"
+)
+
+// Snapshot is everything one command observed. Nil or empty parts were not
+// collected by that command.
+type Snapshot struct {
+	Command     string
+	TakenAt     time.Time
+	Host        *domain.Host
+	Processes   []domain.Process
+	Listeners   []domain.Listener
+	Filesystems []domain.Filesystem
+	Dirs        []domain.DirUsage
+	Runs        []domain.CollectorRun
+}
+
+// SaveSnapshot writes s in a single transaction and returns its ID. An
+// interruption leaves no partial snapshot behind.
+func (s *Store) SaveSnapshot(ctx context.Context, snap Snapshot) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+
+	res, err := tx.ExecContext(ctx, `INSERT INTO snapshots(taken_at, command) VALUES (?, ?)`, snap.TakenAt.UnixMilli(), snap.Command)
+	if err != nil {
+		return 0, fmt.Errorf("inserting snapshot: %w", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+
+	steps := []func(context.Context, *sql.Tx, int64, Snapshot) error{
+		saveRuns, saveHost, saveProcesses, saveListeners, saveFilesystems, saveDirs,
+	}
+	for _, step := range steps {
+		if err := step(ctx, tx, id, snap); err != nil {
+			return 0, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE snapshots SET complete = 1 WHERE id = ?`, id); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("committing snapshot: %w", err)
+	}
+	return id, nil
+}
+
+// insertMany prepares q once and executes it for each row.
+func insertMany(ctx context.Context, tx *sql.Tx, table, q string, n int, args func(i int) []any) error {
+	if n == 0 {
+		return nil
+	}
+	stmt, err := tx.PrepareContext(ctx, q)
+	if err != nil {
+		return fmt.Errorf("preparing %s insert: %w", table, err)
+	}
+	defer stmt.Close()
+	for i := 0; i < n; i++ {
+		if _, err := stmt.ExecContext(ctx, args(i)...); err != nil {
+			return fmt.Errorf("inserting into %s: %w", table, err)
+		}
+	}
+	return nil
+}
+
+func saveRuns(ctx context.Context, tx *sql.Tx, id int64, s Snapshot) error {
+	return insertMany(ctx, tx, "collector_runs",
+		`INSERT INTO collector_runs(snapshot_id, collector, status, fail_kind, error, started_at, duration_ms, records, warnings)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, len(s.Runs), func(i int) []any {
+			r := s.Runs[i]
+			w, _ := json.Marshal(r.Warnings)
+			if r.Warnings == nil {
+				w = []byte("[]")
+			}
+			return []any{id, r.Collector, string(r.Status), nullStr(string(r.FailKind)), nullStr(r.Error),
+				r.StartedAt.UnixMilli(), r.Duration.Milliseconds(), r.Records, string(w)}
+		})
+}
+
+func saveHost(ctx context.Context, tx *sql.Tx, id int64, s Snapshot) error {
+	h := s.Host
+	if h == nil {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO host_snapshots(snapshot_id, os_version, arch, cpu_count, cpu_percent, mem_total, mem_available, mem_pressure)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, h.OSVersion, h.Arch, h.CPUCount, h.CPUPercent, int64(h.MemTotal), nullU64(h.MemAvailable), h.MemPressure)
+	if err != nil {
+		return fmt.Errorf("inserting host: %w", err)
+	}
+	return nil
+}
+
+func saveProcesses(ctx context.Context, tx *sql.Tx, id int64, s Snapshot) error {
+	return insertMany(ctx, tx, "process_snapshots",
+		`INSERT OR IGNORE INTO process_snapshots(snapshot_id, pid, start_time, ppid, uid, name, exe_path, cwd, cpu_percent, rss_bytes)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, len(s.Processes), func(i int) []any {
+			p := s.Processes[i]
+			return []any{id, p.PID, p.StartTime.UnixMilli(), p.PPID, p.UID, p.Name, p.ExePath, p.Cwd, p.CPUPercent, nullU64(p.RSSBytes)}
+		})
+}
+
+func saveListeners(ctx context.Context, tx *sql.Tx, id int64, s Snapshot) error {
+	starts := map[int]int64{}
+	for _, p := range s.Processes {
+		starts[p.PID] = p.StartTime.UnixMilli()
+	}
+	return insertMany(ctx, tx, "listening_ports",
+		`INSERT INTO listening_ports(snapshot_id, protocol, family, address, port, pid, process_start, source)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, len(s.Listeners), func(i int) []any {
+			l := s.Listeners[i]
+			var start any
+			if l.PID != nil {
+				if st, ok := starts[*l.PID]; ok {
+					start = st
+				}
+			}
+			return []any{id, string(l.Protocol), l.Family, l.Address, l.Port, l.PID, start, l.Source}
+		})
+}
+
+func saveFilesystems(ctx context.Context, tx *sql.Tx, id int64, s Snapshot) error {
+	return insertMany(ctx, tx, "filesystem_snapshots",
+		`INSERT OR IGNORE INTO filesystem_snapshots(snapshot_id, mount_point, device, fs_type, read_only, total_bytes, used_bytes, available_bytes)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, len(s.Filesystems), func(i int) []any {
+			f := s.Filesystems[i]
+			return []any{id, f.MountPoint, f.Device, f.Type, f.ReadOnly, int64(f.TotalBytes), int64(f.UsedBytes), int64(f.AvailableBytes)}
+		})
+}
+
+func saveDirs(ctx context.Context, tx *sql.Tx, id int64, s Snapshot) error {
+	return insertMany(ctx, tx, "dir_usage",
+		`INSERT OR IGNORE INTO dir_usage(snapshot_id, path, allocated_bytes, files, complete, unreadable, stop_reason)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)`, len(s.Dirs), func(i int) []any {
+			d := s.Dirs[i]
+			return []any{id, d.Path, int64(d.AllocatedBytes), d.Files, d.Complete, d.Unreadable, nullStr(d.StopReason)}
+		})
+}
+
+func nullStr(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func nullU64(p *uint64) any {
+	if p == nil {
+		return nil
+	}
+	return int64(*p)
+}

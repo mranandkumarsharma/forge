@@ -175,7 +175,9 @@ Responsible for discovering:
 
 Forge must distinguish unavailable information from confirmed absence.
 
-Without root, listening sockets are attributable only for processes owned by the current user. Sockets held by root or other users may still be listed by read-only sources such as `netstat -anv -p tcp`, which reports `process:pid` on recent macOS versions; whether it attributes other users' sockets without root must be confirmed in the week-1 spike. A listener detected without an attributable owner is reported with owner `unknown (permission)`. Bind probes are not allowed: they change system state.
+Primary source: the kernel socket table (`net.inet.{tcp,udp}.pcblist_n` sysctls), which lists every user's sockets with owning PIDs without root. Its record structs are private XNU types, so every record length is validated and any mismatch falls back to `lsof` (current user's sockets only) with a warning. macOS restricts the table to the caller's own sockets when Forge is launched by an unsigned program (e.g. `go run`). Forge detects this from the header's socket count, falls back to `lsof`, and reports it. `netstat` is not used. Details: `docs/platform-notes.md` sections 4 and 4a.
+
+A listener without an attributable owner is reported with owner `unknown (permission)`. Bind probes are not allowed: they change system state.
 
 The MVP does not require packet capture or deep packet inspection.
 

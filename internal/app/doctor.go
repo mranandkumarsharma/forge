@@ -9,6 +9,7 @@ import (
 	"os"
 	"runtime"
 
+	"github.com/mranandkumarsharma/forge/internal/collectors/network"
 	"github.com/mranandkumarsharma/forge/internal/config"
 	"github.com/mranandkumarsharma/forge/internal/output"
 	"github.com/mranandkumarsharma/forge/internal/platform"
@@ -72,9 +73,9 @@ func doctor(ctx context.Context) DoctorReport {
 		return finish(rep)
 	}
 	rep.Checks = append(rep.Checks, checkConfig(paths.ConfigFile), checkDatabase(ctx, paths.Database))
-	rep.Checks = append(rep.Checks, Check{
+	rep.Checks = append(rep.Checks, checkSockets(), Check{
 		Name: "collectors", Status: CheckInfo,
-		Summary: "none implemented yet (host, process, ports, docker, disk, projects are planned)",
+		Summary: "host, processes, ports, filesystems, directories available; docker and projects planned",
 	})
 	return finish(rep)
 }
@@ -164,6 +165,22 @@ func checkDatabase(ctx context.Context, path string) Check {
 	c.Status = CheckOK
 	if h.Integrity != "ok" {
 		c.Status = CheckFail
+	}
+	return c
+}
+
+func checkSockets() Check {
+	c := Check{Name: "sockets"}
+	err := network.Probe()
+	switch {
+	case err == nil:
+		c.Status, c.Summary = CheckOK, "kernel socket table readable: port owners visible for all users"
+	case errors.Is(err, network.ErrRestricted):
+		c.Status, c.Summary = CheckWarn, "only Forge's own sockets visible; ports falls back to lsof (your processes only)"
+		c.Details = []string{"Forge was launched by an unsigned program (e.g. go run). Run the forge binary directly from a terminal."}
+	default:
+		c.Status, c.Summary = CheckWarn, "kernel socket table unusable; ports falls back to lsof (your processes only)"
+		c.Details = []string{err.Error()}
 	}
 	return c
 }
