@@ -56,6 +56,21 @@ func New(cfg config.Config, st *store.Store, command string) *Service {
 		Analyze: engine.Analyze, now: time.Now}
 }
 
+// CurrentConfig returns the configuration in use.
+func (s *Service) CurrentConfig() config.Config {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Config
+}
+
+// SetConfig replaces the configuration (e.g. after the user watches a
+// service) and drops the cached result so it takes effect immediately.
+func (s *Service) SetConfig(cfg config.Config) {
+	s.mu.Lock()
+	s.Config, s.cur = cfg, nil
+	s.mu.Unlock()
+}
+
 // Current returns a result no older than MinInterval, collecting if needed.
 func (s *Service) Current(ctx context.Context) (Result, error) {
 	for {
@@ -113,7 +128,8 @@ func (s *Service) collect(prev *Result, persist bool) (Result, error) {
 	if !persist && prev != nil {
 		opts.Reuse = &prev.Snap // walk directories and projects only when saving
 	}
-	a, err := s.Analyze(ctx, s.Config, s.Store, s.Command, opts)
+	cfg := s.CurrentConfig()
+	a, err := s.Analyze(ctx, cfg, s.Store, s.Command, opts)
 	if err != nil {
 		return Result{}, err
 	}
@@ -124,7 +140,7 @@ func (s *Service) collect(prev *Result, persist bool) (Result, error) {
 			return Result{}, err
 		}
 		// Retention failure must not hide live data; it is retried next save.
-		_, _ = s.Store.ApplyRetention(ctx, engine.Retention(s.Config), s.now())
+		_, _ = s.Store.ApplyRetention(ctx, engine.Retention(cfg), s.now())
 		s.mu.Lock()
 		s.lastPersist, s.savedID = s.now(), id
 		s.mu.Unlock()

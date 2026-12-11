@@ -51,6 +51,10 @@ type Server struct {
 	Version string
 	// Planner previews and executes actions; nil makes the API read-only.
 	Planner *actions.Planner
+	// ConfigPath enables watching suggested services from the UI.
+	ConfigPath string
+
+	caches homeCaches
 
 	port int // set by Listen; used for Host validation
 }
@@ -114,10 +118,10 @@ func (s *Server) Handler() http.Handler {
 		return "disk", report.BuildDisk(res.Snap, res.SnapshotID), nil
 	}))
 	mux.HandleFunc("GET /api/v1/projects", s.live(func(r *http.Request, res live.Result) (string, any, error) {
-		return "projects", report.BuildProjects(res.Snap, res.Graph, res.SnapshotID, s.Live.Config.Projects.Roots, r.URL.Query().Get("active") == "1"), nil
+		return "projects", report.BuildProjects(res.Snap, res.Graph, res.SnapshotID, s.Live.CurrentConfig().Projects.Roots, r.URL.Query().Get("active") == "1"), nil
 	}))
 	mux.HandleFunc("GET /api/v1/health", s.live(func(r *http.Request, res live.Result) (string, any, error) {
-		return "health", report.BuildHealth(res.Snap, res.SnapshotID, s.Live.Config), nil
+		return "health", report.BuildHealth(res.Snap, res.SnapshotID, s.Live.CurrentConfig()), nil
 	}))
 	mux.HandleFunc("GET /api/v1/findings/{id}", s.finding)
 	mux.HandleFunc("GET /api/v1/history", s.history)
@@ -126,6 +130,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/actions/{id}/execute", s.executeAction)
 	mux.HandleFunc("GET /api/v1/actions/history", s.actionHistory)
 	mux.HandleFunc("POST /api/v1/open", s.open)
+	mux.HandleFunc("GET /api/v1/home", s.home)
+	mux.HandleFunc("POST /api/v1/watch", s.watch)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no such endpoint")
 	})
@@ -171,7 +177,7 @@ func (s *Server) secure(next http.Handler) http.Handler {
 // postAllowed lists the only paths that accept POST: actions (preview,
 // execute) and opening a project in an app.
 func postAllowed(path string) bool {
-	return path == "/api/v1/actions/preview" || path == "/api/v1/open" ||
+	return path == "/api/v1/actions/preview" || path == "/api/v1/open" || path == "/api/v1/watch" ||
 		(strings.HasPrefix(path, "/api/v1/actions/") && strings.HasSuffix(path, "/execute"))
 }
 
@@ -229,7 +235,7 @@ type Status struct {
 
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	writeDoc(w, "status", Status{Version: s.Version, MinIntervalMS: s.Live.MinInterval.Milliseconds(),
-		PersistEveryMS: s.Live.PersistEvery.Milliseconds(), ExpectationsSet: len(s.Live.Config.Expectations)})
+		PersistEveryMS: s.Live.PersistEvery.Milliseconds(), ExpectationsSet: len(s.Live.CurrentConfig().Expectations)})
 }
 
 func (s *Server) finding(w http.ResponseWriter, r *http.Request) {
@@ -370,7 +376,7 @@ func (s *Server) open(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not a discovered project")
 		return
 	}
-	preferred := map[launch.Target]string{launch.Editor: s.Live.Config.Editor, launch.Terminal: s.Live.Config.Terminal}[req.Target]
+	preferred := map[launch.Target]string{launch.Editor: s.Live.CurrentConfig().Editor, launch.Terminal: s.Live.CurrentConfig().Terminal}[req.Target]
 	app, err := openFunc(req.Target, req.Project, preferred)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())

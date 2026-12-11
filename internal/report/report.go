@@ -267,6 +267,8 @@ func BuildDisk(snap store.Snapshot, id int64) Disk {
 // LinkedProcess is a process linked to a project, with link confidence.
 type LinkedProcess struct {
 	PID        int               `json:"pid"`
+	StartTime  int64             `json:"start_time_ms"` // identifies the process for actions
+	Own        bool              `json:"own"`
 	Name       string            `json:"name"`
 	Confidence domain.Confidence `json:"confidence"`
 	Evidence   string            `json:"evidence"`
@@ -305,7 +307,7 @@ func BuildProjects(snap store.Snapshot, g correlate.Graph, id int64, roots []str
 	for _, p := range snap.Processes {
 		if l, ok := g.ProcessProject[p.ProcessKey]; ok {
 			if v := byRoot[l.Root]; v != nil {
-				v.Processes = append(v.Processes, LinkedProcess{PID: p.PID, Name: p.Name, Confidence: l.Confidence, Evidence: l.Evidence})
+				v.Processes = append(v.Processes, LinkedProcess{PID: p.PID, StartTime: p.StartTime.UnixMilli(), Own: p.Own, Name: p.Name, Confidence: l.Confidence, Evidence: l.Evidence})
 				pidRoot[p.PID] = l.Root
 			}
 		}
