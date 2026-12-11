@@ -25,6 +25,10 @@ type Config struct {
 	MonitoredDirs []MonitoredDir `yaml:"monitored_dirs"`
 	Expectations  []Expectation  `yaml:"expectations"`
 	Retention     Retention      `yaml:"retention"`
+	// Editor and Terminal name the apps the dashboard opens projects in,
+	// e.g. "Cursor" or "iTerm". Empty picks the first installed one.
+	Editor   string `yaml:"editor,omitempty"`
+	Terminal string `yaml:"terminal,omitempty"`
 }
 
 type Projects struct {

@@ -15,8 +15,9 @@ import (
 	"github.com/mranandkumarsharma/forge/internal/domain"
 )
 
-// client is a minimal read-only Engine API client over a unix socket. It
-// exposes only GET: Forge never mutates the engine.
+// client is a minimal Engine API client over a unix socket. Collection uses
+// only get; the mutating methods are used solely by Control, which
+// internal/actions calls after a confirmed preview.
 type client struct {
 	http *http.Client
 }
@@ -67,4 +68,22 @@ func classifyDial(err error) error {
 		return fmt.Errorf("docker socket: %w", domain.ErrPermissionDenied)
 	}
 	return err
+}
+
+// call sends a request without a JSON response body (start/stop/delete).
+func (c *client) call(ctx context.Context, method, path string) error {
+	req, err := http.NewRequestWithContext(ctx, method, "http://docker"+path, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return classifyDial(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 == 2 || resp.StatusCode == http.StatusNotModified { // 304: already in that state
+		return nil
+	}
+	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+	return fmt.Errorf("%s %s: %s: %s", method, path, resp.Status, msg)
 }

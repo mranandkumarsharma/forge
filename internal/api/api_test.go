@@ -32,7 +32,7 @@ func startServer(t *testing.T) (*Server, string) {
 	svc := live.New(config.Default(), st, "dashboard")
 	svc.Analyze = func(ctx context.Context, cfg config.Config, s *store.Store, cmd string, o engine.Options) (engine.Analysis, error) {
 		snap := store.Snapshot{Command: cmd, TakenAt: time.Now(),
-			Processes: []domain.Process{{ProcessKey: domain.ProcessKey{PID: 42, StartTime: time.Now()}, Name: "node", Own: true}},
+			Processes: []domain.Process{{ProcessKey: domain.ProcessKey{PID: 42, StartTime: time.Now()}, UID: 501, Name: "node", Own: true}},
 			Listeners: []domain.Listener{{Protocol: domain.TCP, Address: "127.0.0.1", Port: 3000, PID: &pid, Source: "kernel"}},
 			Findings:  []domain.Finding{{ID: "disk.low-space:abcdef", RuleID: "disk.low-space", Severity: "warning", Title: "Low disk", Confidence: "high"}},
 		}
@@ -85,7 +85,8 @@ func TestSecurity(t *testing.T) {
 		{"token in query is not accepted", "GET", "/api/v1/health?token=secret-token", nil, 401},
 		{"DNS rebinding host", "GET", "/api/v1/health", map[string]string{TokenHeader: "secret-token", "Host": "evil.example:" + fmt.Sprint(s.Port())}, 403},
 		{"wrong port in host", "GET", "/api/v1/health", map[string]string{TokenHeader: "secret-token", "Host": "127.0.0.1:1"}, 403},
-		{"POST rejected", "POST", "/api/v1/health", auth, 405},
+		{"POST to read-only endpoint", "POST", "/api/v1/health", auth, 405},
+		{"PUT rejected", "PUT", "/api/v1/actions/preview", auth, 405},
 		{"DELETE rejected", "DELETE", "/api/v1/findings/x", auth, 405},
 		{"static page needs no token", "GET", "/", nil, 200},
 		{"localhost host accepted", "GET", "/api/v1/status", map[string]string{TokenHeader: "secret-token", "Host": "localhost:" + fmt.Sprint(s.Port())}, 200},

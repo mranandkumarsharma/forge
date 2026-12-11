@@ -22,6 +22,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mranandkumarsharma/forge/internal/actions"
+	"github.com/mranandkumarsharma/forge/internal/launch"
 	"github.com/mranandkumarsharma/forge/internal/live"
 	"github.com/mranandkumarsharma/forge/internal/output"
 	"github.com/mranandkumarsharma/forge/internal/report"
@@ -47,6 +49,8 @@ type Server struct {
 	Store   *store.Store
 	Token   string
 	Version string
+	// Planner previews and executes actions; nil makes the API read-only.
+	Planner *actions.Planner
 
 	port int // set by Listen; used for Host validation
 }
@@ -118,6 +122,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/findings/{id}", s.finding)
 	mux.HandleFunc("GET /api/v1/history", s.history)
 	mux.HandleFunc("GET /api/v1/series", s.series)
+	mux.HandleFunc("POST /api/v1/actions/preview", s.previewAction)
+	mux.HandleFunc("POST /api/v1/actions/{id}/execute", s.executeAction)
+	mux.HandleFunc("GET /api/v1/actions/history", s.actionHistory)
+	mux.HandleFunc("POST /api/v1/open", s.open)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no such endpoint")
 	})
@@ -138,9 +146,14 @@ func (s *Server) secure(next http.Handler) http.Handler {
 			writeError(w, http.StatusForbidden, "unexpected Host header")
 			return
 		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		post := r.Method == http.MethodPost && postAllowed(r.URL.Path)
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && !post {
 			h.Set("Allow", "GET, HEAD")
-			writeError(w, http.StatusMethodNotAllowed, "read-only API: GET only")
+			writeError(w, http.StatusMethodNotAllowed, "only GET, plus POST to action endpoints")
+			return
+		}
+		if post && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+			writeError(w, http.StatusUnsupportedMediaType, "POST bodies must be application/json")
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/") {
@@ -153,6 +166,13 @@ func (s *Server) secure(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// postAllowed lists the only paths that accept POST: actions (preview,
+// execute) and opening a project in an app.
+func postAllowed(path string) bool {
+	return path == "/api/v1/actions/preview" || path == "/api/v1/open" ||
+		(strings.HasPrefix(path, "/api/v1/actions/") && strings.HasSuffix(path, "/execute"))
 }
 
 // allowedHost accepts only the loopback names for the bound port, which
@@ -266,6 +286,101 @@ func (s *Server) series(w http.ResponseWriter, r *http.Request) {
 	}
 	writeDoc(w, "series", sr)
 }
+
+func (s *Server) previewAction(w http.ResponseWriter, r *http.Request) {
+	if s.Planner == nil {
+		writeError(w, http.StatusForbidden, "actions are disabled")
+		return
+	}
+	var req actions.Request
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+		return
+	}
+	res, err := s.Live.Current(r.Context())
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "collection failed: "+err.Error())
+		return
+	}
+	plan, err := s.Planner.Preview(r.Context(), req, res)
+	if err != nil {
+		writeActionError(w, err)
+		return
+	}
+	writeDoc(w, "action-preview", plan)
+}
+
+func (s *Server) executeAction(w http.ResponseWriter, r *http.Request) {
+	if s.Planner == nil {
+		writeError(w, http.StatusForbidden, "actions are disabled")
+		return
+	}
+	res, err := s.Planner.Execute(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeActionError(w, err)
+		return
+	}
+	s.Live.Invalidate() // show the new state on the next refresh
+	writeDoc(w, "action-result", res)
+}
+
+func (s *Server) actionHistory(w http.ResponseWriter, r *http.Request) {
+	h, err := s.Store.ActionHistory(r.Context(), 100)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeDoc(w, "action-history", h)
+}
+
+func writeActionError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, actions.ErrUnknownPlan):
+		writeError(w, http.StatusGone, err.Error())
+	case errors.Is(err, actions.ErrRefused):
+		writeError(w, http.StatusConflict, strings.TrimPrefix(err.Error(), "refused: "))
+	default:
+		writeError(w, http.StatusInternalServerError, err.Error())
+	}
+}
+
+// OpenRequest asks to open a discovered project in an app.
+type OpenRequest struct {
+	Target  launch.Target `json:"target"`
+	Project string        `json:"project"`
+}
+
+func (s *Server) open(w http.ResponseWriter, r *http.Request) {
+	var req OpenRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+		return
+	}
+	res, err := s.Live.Current(r.Context())
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	// Only discovered project roots may be opened, never arbitrary paths.
+	known := false
+	for _, p := range res.Snap.Projects {
+		known = known || p.Root == req.Project
+	}
+	if !known {
+		writeError(w, http.StatusNotFound, "not a discovered project")
+		return
+	}
+	preferred := map[launch.Target]string{launch.Editor: s.Live.Config.Editor, launch.Terminal: s.Live.Config.Terminal}[req.Target]
+	app, err := openFunc(req.Target, req.Project, preferred)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeDoc(w, "open", map[string]string{"app": app})
+}
+
+// openFunc is launch.Open; replaced in tests so they never start apps.
+var openFunc = launch.Open
 
 // ParseSince accepts Go durations plus a day suffix: 90m, 24h, 7d.
 func ParseSince(s string) (time.Duration, error) {

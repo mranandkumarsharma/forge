@@ -4,8 +4,11 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"time"
 
+	"github.com/mranandkumarsharma/forge/internal/actions"
 	"github.com/mranandkumarsharma/forge/internal/api"
+	"github.com/mranandkumarsharma/forge/internal/collectors/docker"
 	"github.com/mranandkumarsharma/forge/internal/live"
 	"github.com/mranandkumarsharma/forge/internal/webui"
 )
@@ -36,7 +39,8 @@ func runDashboard(ctx context.Context, env *Env, args []string) int {
 		fmt.Fprintln(env.Stderr, "forge dashboard: generating token:", err)
 		return ExitFailure
 	}
-	srv := &api.Server{Live: live.New(s.cfg, s.store, "dashboard"), Store: s.store, Token: token, Version: version()}
+	planner := &actions.Planner{Engine: actions.NewEngine(s.store), OS: actions.SystemOS{}, Docker: docker.NewControl(), ExitWait: 3 * time.Second}
+	srv := &api.Server{Live: live.New(s.cfg, s.store, "dashboard"), Store: s.store, Token: token, Version: version(), Planner: planner}
 	ln, err := srv.Listen(*port)
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "forge dashboard:", err)
@@ -46,7 +50,7 @@ func runDashboard(ctx context.Context, env *Env, args []string) int {
 	// the server or put in Referer headers; the page reads it from there.
 	url := fmt.Sprintf("http://127.0.0.1:%d/#token=%s", srv.Port(), token)
 	fmt.Fprintf(env.Stdout, "Forge dashboard: %s\n", url)
-	fmt.Fprintln(env.Stdout, "Listening on 127.0.0.1 only. Read-only. Press Ctrl-C to stop.")
+	fmt.Fprintln(env.Stdout, "Listening on 127.0.0.1 only. Actions always ask for confirmation. Press Ctrl-C to stop.")
 	if _, built := webui.FS(); !built {
 		fmt.Fprintln(env.Stdout, "Note: this binary has no web frontend; the API is available. See README.")
 	}

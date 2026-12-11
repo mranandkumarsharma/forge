@@ -135,3 +135,11 @@ func (s *Service) collect(prev *Result, persist bool) (Result, error) {
 	s.mu.Unlock()
 	return r, nil
 }
+
+// Invalidate drops the cached result so the next request collects fresh
+// data, e.g. right after an action changed the machine.
+func (s *Service) Invalidate() {
+	s.mu.Lock()
+	s.cur = nil
+	s.mu.Unlock()
+}
