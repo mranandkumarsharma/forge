@@ -5,7 +5,9 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/mranandkumarsharma/forge/internal/report"
 	"github.com/mranandkumarsharma/forge/internal/rules"
 )
 
@@ -39,7 +41,7 @@ func TestHealthAndExplain(t *testing.T) {
 	if code != ExitFindings {
 		t.Fatalf("exit %d, want %d\n%s\n%s", code, ExitFindings, out, errs)
 	}
-	rep := decode[HealthReport](t, out)
+	rep := decode[report.Health](t, out)
 	ids := map[string]string{}
 	for _, f := range rep.Findings {
 		ids[f.RuleID] = f.ID
@@ -52,7 +54,7 @@ func TestHealthAndExplain(t *testing.T) {
 	// Same IDs on a second run.
 	_, out, _ = run(t, "health", "--json")
 	again := map[string]bool{}
-	for _, f := range decode[HealthReport](t, out).Findings {
+	for _, f := range decode[report.Health](t, out).Findings {
 		again[f.ID] = true
 	}
 	if !again[notListening] || !again[wrongOwner] {
@@ -82,7 +84,7 @@ func TestProjectsLinksOwnProcess(t *testing.T) {
 	if code != ExitOK {
 		t.Fatalf("exit %d: %s", code, errs)
 	}
-	rep := decode[ProjectsReport](t, out)
+	rep := decode[report.Projects](t, out)
 	for _, p := range rep.Projects {
 		if p.Root == repoRoot(t) {
 			for _, lp := range p.Processes {
@@ -93,4 +95,25 @@ func TestProjectsLinksOwnProcess(t *testing.T) {
 		}
 	}
 	t.Fatalf("test process not linked to the forge project: %+v", rep.Projects)
+}
+
+func TestHistoryCommand(t *testing.T) {
+	forgeHome(t, "")
+	if code, out, _ := run(t, "history"); code != ExitOK || !strings.Contains(out, "No snapshots") {
+		t.Fatalf("empty: exit %d\n%s", code, out)
+	}
+	run(t, "ports")
+	run(t, "ports")
+	code, out, errs := run(t, "history", "--since", "1h")
+	if code != ExitOK || !strings.Contains(out, "2 snapshot(s)") || !strings.Contains(out, "Listening TCP ports (") {
+		t.Fatalf("exit %d\n%s\n%s", code, out, errs)
+	}
+	if code, _, _ := run(t, "history", "--since", "soon"); code != ExitUsage {
+		t.Errorf("bad duration: exit %d", code)
+	}
+	for in, want := range map[string]time.Duration{"7d": 7 * 24 * time.Hour, "90m": 90 * time.Minute} {
+		if got, err := parseSince(in); err != nil || got != want {
+			t.Errorf("%s: %v %v", in, got, err)
+		}
+	}
 }

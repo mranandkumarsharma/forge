@@ -8,7 +8,10 @@ import (
 	"io/fs"
 	"os"
 	"runtime"
+	"strings"
+	"time"
 
+	"github.com/mranandkumarsharma/forge/internal/collectors/docker"
 	"github.com/mranandkumarsharma/forge/internal/collectors/network"
 	"github.com/mranandkumarsharma/forge/internal/config"
 	"github.com/mranandkumarsharma/forge/internal/output"
@@ -211,4 +214,31 @@ func humanBytes(n int64) string {
 		exp++
 	}
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
+}
+
+// dockerCheck is the doctor line for Docker. An absent engine is a warning:
+// Forge works without Docker.
+func dockerCheck(ctx context.Context) Check {
+	c := Check{Name: "docker"}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	e, err := docker.Probe(ctx)
+	if err != nil {
+		c.Status, c.Summary = CheckWarn, "not available; Docker features disabled"
+		where := e.Context
+		if e.Endpoint != "" {
+			where += " (" + platform.RedactHome(strings.TrimPrefix(e.Endpoint, "unix://")) + ")"
+		}
+		if where != "" {
+			c.Details = append(c.Details, "active context "+where)
+		}
+		c.Details = append(c.Details, err.Error())
+		return c
+	}
+	c.Status = CheckOK
+	c.Summary = fmt.Sprintf("%s %s, context %s", e.Kind, e.Version, e.Context)
+	if e.Kind == "docker-desktop" {
+		c.Details = append(c.Details, "Docker Desktop support is untested: please report problems")
+	}
+	return c
 }

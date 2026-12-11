@@ -3,49 +3,29 @@ package app
 import (
 	"context"
 	"fmt"
-	"time"
+	"strings"
 
-	"github.com/mranandkumarsharma/forge/internal/domain"
+	"github.com/mranandkumarsharma/forge/internal/engine"
 	"github.com/mranandkumarsharma/forge/internal/output"
 	"github.com/mranandkumarsharma/forge/internal/platform"
-	"github.com/mranandkumarsharma/forge/internal/store"
+	"github.com/mranandkumarsharma/forge/internal/report"
 )
 
 func init() {
-	commands["inspect"] = command{"Show host resources, top processes, listening ports, and disks", runInspect}
+	commands["inspect"] = command{"Show host resources, top processes, listening ports, containers, and disks", runInspect}
 	commands["ports"] = command{"Show listening ports and the processes that own them", runPorts}
 	commands["disk"] = command{"Show mounted volumes and the size of monitored directories", runDisk}
+	commands["docker"] = command{"Show the active Docker context, containers, images, and volumes", runDocker}
+	commands["projects"] = command{"Show projects and what is running for each", runProjects}
 }
 
-// exitFor turns collection results into an exit code: failure if nothing
-// was collected at all or the snapshot could not be saved.
-func exitFor(snap store.Snapshot, saved bool) int {
-	if !saved {
-		return ExitFailure
+// emitJSON prints v as the command's JSON document.
+func emitJSON(env *Env, command string, v any) bool {
+	if err := output.JSON(env.Stdout, command, v); err != nil {
+		fmt.Fprintf(env.Stderr, "forge %s: %v\n", command, err)
+		return false
 	}
-	for _, r := range snap.Runs {
-		if r.Status != domain.RunFailed {
-			return ExitOK
-		}
-	}
-	return ExitFailure
-}
-
-// ---- inspect ----
-
-// InspectReport is the JSON shape of `forge inspect --json`.
-type InspectReport struct {
-	SnapshotID   int64               `json:"snapshot_id"`
-	TakenAt      time.Time           `json:"taken_at"`
-	Host         *domain.Host        `json:"host"`
-	ProcessCount int                 `json:"process_count"`
-	TopCPU       []ProcessView       `json:"top_cpu"`
-	TopMemory    []ProcessView       `json:"top_memory"`
-	Listeners    []ListenerView      `json:"tcp_listeners"`
-	Filesystems  []domain.Filesystem `json:"filesystems"`
-	// Containers are the running containers; nil if Docker is unavailable.
-	Containers []domain.Container    `json:"running_containers"`
-	Collectors []domain.CollectorRun `json:"collectors"`
+	return true
 }
 
 func runInspect(ctx context.Context, env *Env, args []string) int {
@@ -65,33 +45,12 @@ func runInspect(ctx context.Context, env *Env, args []string) int {
 	}
 	defer s.close()
 
-	snap := gather(ctx, "inspect", plan{host: true, processes: true, cpu: true, ports: true, mounts: true, docker: true})
+	snap := engine.Gather(ctx, "inspect", engine.Plan{Host: true, Processes: true, CPU: true, Ports: true, Mounts: true, Docker: true})
+	g := engine.Correlate(snap)
 	id, saved := s.save(ctx, env, "inspect", snap)
-
-	names := userNames{}
-	views := processViews(snap.Processes, names)
-	var tcp []domain.Listener
-	for _, l := range snap.Listeners {
-		if l.Protocol == domain.TCP {
-			tcp = append(tcp, l)
-		}
-	}
-	rep := InspectReport{
-		SnapshotID: id, TakenAt: snap.TakenAt, Host: snap.Host, ProcessCount: len(snap.Processes),
-		TopCPU:      topBy(views, *top, byCPU),
-		TopMemory:   topBy(views, *top, byRSS),
-		Listeners:   listenerViews(tcp, processIndex(snap.Processes), names),
-		Filesystems: snap.Filesystems,
-		Collectors:  snap.Runs,
-	}
-	if snap.Docker != nil {
-		rep.Containers = runningOnly(snap.Docker.Containers)
-		if rep.Containers == nil {
-			rep.Containers = []domain.Container{}
-		}
-	}
+	rep := report.BuildInspect(snap, &g, id, *top)
 	if *asJSON {
-		if err := output.JSON(env.Stdout, "inspect", rep); err != nil {
+		if !emitJSON(env, "inspect", rep) {
 			return ExitFailure
 		}
 		return exitFor(snap, saved)
@@ -103,7 +62,7 @@ func runInspect(ctx context.Context, env *Env, args []string) int {
 		fmt.Fprintf(w, "Memory   %s total, %s available%s\n", humanBytes(int64(h.MemTotal)), fmtBytesPtr(h.MemAvailable), pressure(h.MemPressure))
 	}
 	fmt.Fprintf(w, "Processes %d\n", rep.ProcessCount)
-	printProcesses(w, "Top by CPU (% of one core, over "+cpuSample.String()+")", rep.TopCPU)
+	printProcesses(w, "Top by CPU (% of one core, over "+engine.CPUSample.String()+")", rep.TopCPU)
 	printProcesses(w, "Top by memory (resident)", rep.TopMemory)
 	fmt.Fprintln(w, "\nListening TCP ports")
 	printListeners(w, rep.Listeners)
@@ -118,30 +77,6 @@ func runInspect(ctx context.Context, env *Env, args []string) int {
 	printRuns(w, rep.Collectors)
 	fmt.Fprintf(w, "\n%s = unknown. Snapshot %d saved.\n", unknownMark, id)
 	return exitFor(snap, saved)
-}
-
-func pressure(p *int) string {
-	if p == nil {
-		return ""
-	}
-	switch *p {
-	case 0, 1:
-		return " (memory pressure normal)"
-	case 2:
-		return " (memory pressure: warning)"
-	default:
-		return " (memory pressure: critical)"
-	}
-}
-
-// ---- ports ----
-
-// PortsReport is the JSON shape of `forge ports --json`.
-type PortsReport struct {
-	SnapshotID int64                 `json:"snapshot_id"`
-	TakenAt    time.Time             `json:"taken_at"`
-	Listeners  []ListenerView        `json:"listeners"`
-	Collectors []domain.CollectorRun `json:"collectors"`
 }
 
 func runPorts(ctx context.Context, env *Env, args []string) int {
@@ -162,19 +97,12 @@ func runPorts(ctx context.Context, env *Env, args []string) int {
 	}
 	defer s.close()
 
-	snap := gather(ctx, "ports", plan{processes: true, ports: true})
+	snap := engine.Gather(ctx, "ports", engine.Plan{Processes: true, Ports: true, Docker: true})
+	g := engine.Correlate(snap)
 	id, saved := s.save(ctx, env, "ports", snap)
-
-	var shown []domain.Listener
-	for _, l := range snap.Listeners {
-		if (l.Protocol == domain.TCP || *udp) && (*port == 0 || l.Port == *port) {
-			shown = append(shown, l)
-		}
-	}
-	rep := PortsReport{SnapshotID: id, TakenAt: snap.TakenAt, Collectors: snap.Runs,
-		Listeners: listenerViews(shown, processIndex(snap.Processes), userNames{})}
+	rep := report.BuildPorts(snap, &g, id, *udp, *port)
 	if *asJSON {
-		if err := output.JSON(env.Stdout, "ports", rep); err != nil {
+		if !emitJSON(env, "ports", rep) {
 			return ExitFailure
 		}
 		return exitFor(snap, saved)
@@ -190,17 +118,6 @@ func runPorts(ctx context.Context, env *Env, args []string) int {
 	}
 	printRuns(env.Stdout, rep.Collectors)
 	return exitFor(snap, saved)
-}
-
-// ---- disk ----
-
-// DiskReport is the JSON shape of `forge disk --json`.
-type DiskReport struct {
-	SnapshotID  int64                 `json:"snapshot_id"`
-	TakenAt     time.Time             `json:"taken_at"`
-	Filesystems []domain.Filesystem   `json:"filesystems"`
-	Directories []domain.DirUsage     `json:"directories"`
-	Collectors  []domain.CollectorRun `json:"collectors"`
 }
 
 func runDisk(ctx context.Context, env *Env, args []string) int {
@@ -219,12 +136,11 @@ func runDisk(ctx context.Context, env *Env, args []string) int {
 	for _, d := range s.cfg.MonitoredDirs {
 		dirs = append(dirs, d.Path)
 	}
-	snap := gather(ctx, "disk", plan{mounts: true, dirs: dirs})
+	snap := engine.Gather(ctx, "disk", engine.Plan{Mounts: true, Dirs: dirs})
 	id, saved := s.save(ctx, env, "disk", snap)
-
-	rep := DiskReport{SnapshotID: id, TakenAt: snap.TakenAt, Filesystems: snap.Filesystems, Directories: snap.Dirs, Collectors: snap.Runs}
+	rep := report.BuildDisk(snap, id)
 	if *asJSON {
-		if err := output.JSON(env.Stdout, "disk", rep); err != nil {
+		if !emitJSON(env, "disk", rep) {
 			return ExitFailure
 		}
 		return exitFor(snap, saved)
@@ -248,6 +164,108 @@ func runDisk(ctx context.Context, env *Env, args []string) int {
 			fmt.Fprintf(tw, "  %s\t%s\t%d\t%s\n", platform.RedactHome(d.Path), humanBytes(int64(d.AllocatedBytes)), d.Files, note)
 		}
 		tw.Flush()
+	}
+	printRuns(w, rep.Collectors)
+	return exitFor(snap, saved)
+}
+
+func runDocker(ctx context.Context, env *Env, args []string) int {
+	fs := newFlags(env, "docker")
+	asJSON := fs.Bool("json", false, "print JSON")
+	running := fs.Bool("running", false, "show only running containers")
+	if code, ok := parse(fs, args); !ok {
+		return code
+	}
+	s, ok := openSession(ctx, env, "docker")
+	if !ok {
+		return ExitFailure
+	}
+	defer s.close()
+
+	snap := engine.Gather(ctx, "docker", engine.Plan{Docker: true})
+	id, saved := s.save(ctx, env, "docker", snap)
+	rep := report.BuildDocker(snap, id)
+	if *asJSON {
+		if !emitJSON(env, "docker", rep) {
+			return ExitFailure
+		}
+		return exitFor(snap, saved)
+	}
+
+	w := env.Stdout
+	d := rep.Docker
+	if d == nil {
+		fmt.Fprintln(w, "Docker is not available.")
+		printRuns(w, rep.Collectors)
+		return exitFor(snap, saved)
+	}
+	e := d.Engine
+	fmt.Fprintf(w, "Engine   %s %s (context %s, %s)\n", e.Kind, e.Version, e.Context, platform.RedactHome(strings.TrimPrefix(e.Endpoint, "unix://")))
+	var imgBytes uint64
+	for _, im := range d.Images {
+		imgBytes += im.SizeBytes
+	}
+	fmt.Fprintf(w, "Images   %d (%s, shared layers counted per image)\n", len(d.Images), humanBytes(int64(imgBytes)))
+	fmt.Fprintf(w, "Volumes  %d (sizes not measured)\n", len(d.Volumes))
+
+	cs := d.Containers
+	if *running {
+		cs = report.RunningOnly(cs)
+	}
+	fmt.Fprintf(w, "\nContainers (%d)\n", len(cs))
+	if len(cs) > 0 {
+		printContainers(w, cs)
+	}
+	printRuns(w, rep.Collectors)
+	return exitFor(snap, saved)
+}
+
+func runProjects(ctx context.Context, env *Env, args []string) int {
+	fs := newFlags(env, "projects")
+	asJSON := fs.Bool("json", false, "print JSON")
+	active := fs.Bool("active", false, "show only projects with running processes, ports, or containers")
+	if code, ok := parse(fs, args); !ok {
+		return code
+	}
+	s, ok := openSession(ctx, env, "projects")
+	if !ok {
+		return ExitFailure
+	}
+	defer s.close()
+
+	opts := engine.ProjectOptions(s.cfg)
+	snap := engine.Gather(ctx, "projects", engine.Plan{Projects: opts, Processes: true, Ports: true, Docker: true})
+	g := engine.Correlate(snap)
+	snap.Relationships = g.Relationships
+	id, saved := s.save(ctx, env, "projects", snap)
+	rep := report.BuildProjects(snap, g, id, opts.Roots, *active)
+	if *asJSON {
+		if !emitJSON(env, "projects", rep) {
+			return ExitFailure
+		}
+		return exitFor(snap, saved)
+	}
+	w := env.Stdout
+	var roots []string
+	for _, r := range opts.Roots {
+		roots = append(roots, platform.RedactHome(r))
+	}
+	fmt.Fprintf(w, "Searched %s (depth %d)\n\n", strings.Join(roots, ", "), s.cfg.Projects.MaxDepth)
+	if len(rep.Projects) == 0 {
+		if *active {
+			fmt.Fprintln(w, "No project has running processes, listening ports, or containers.")
+		} else {
+			fmt.Fprintln(w, "No projects found. Add your code directories to projects.roots in the config file.")
+		}
+	} else {
+		tw := table(w)
+		fmt.Fprintln(tw, "  PROJECT\tPROCESSES\tPORTS\tCONTAINERS\tMARKERS")
+		for _, v := range rep.Projects {
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", platform.RedactHome(v.Root), fmtLinked(v.Processes),
+				fmtInts(v.Ports), orDash(strings.Join(v.Containers, ", ")), strings.Join(v.Markers, " "))
+		}
+		tw.Flush()
+		fmt.Fprintf(w, "\n%d projects. Process links by working directory are medium confidence; see 'forge projects --json' for evidence.\n", len(rep.Projects))
 	}
 	printRuns(w, rep.Collectors)
 	return exitFor(snap, saved)

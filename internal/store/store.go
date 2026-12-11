@@ -49,6 +49,10 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	db.SetMaxOpenConns(1)
 
 	s := &Store{db: db, path: path}
+	if err := s.enableIncrementalVacuum(ctx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("configuring database: %w", err)
+	}
 	if err := s.migrate(ctx, migrations.FS); err != nil {
 		db.Close()
 		return nil, err

@@ -3,87 +3,16 @@ package app
 import (
 	"fmt"
 	"io"
-	"sort"
 	"strings"
 	"text/tabwriter"
-	"time"
 
 	"github.com/mranandkumarsharma/forge/internal/domain"
 	"github.com/mranandkumarsharma/forge/internal/platform"
+	"github.com/mranandkumarsharma/forge/internal/report"
 )
 
 // unknownMark is shown in tables for values Forge could not observe.
 const unknownMark = "?"
-
-// ProcessView is a process plus its owner's display name.
-type ProcessView struct {
-	domain.Process
-	User string `json:"user"`
-}
-
-// ListenerView is a listener joined to its owning process.
-type ListenerView struct {
-	domain.Listener
-	ProcessName *string    `json:"process_name"`
-	User        *string    `json:"user"`
-	StartTime   *time.Time `json:"process_start_time"`
-}
-
-func processViews(ps []domain.Process, names userNames) []ProcessView {
-	out := make([]ProcessView, len(ps))
-	for i, p := range ps {
-		out[i] = ProcessView{Process: p, User: names.name(p.UID, p.Own)}
-	}
-	return out
-}
-
-func listenerViews(ls []domain.Listener, procs map[int]domain.Process, names userNames) []ListenerView {
-	out := make([]ListenerView, 0, len(ls))
-	for _, l := range ls {
-		v := ListenerView{Listener: l}
-		if l.PID != nil {
-			if p, ok := procs[*l.PID]; ok {
-				name, user, start := p.Name, names.name(p.UID, p.Own), p.StartTime
-				v.ProcessName, v.User, v.StartTime = &name, &user, &start
-			}
-		}
-		out = append(out, v)
-	}
-	return out
-}
-
-// topBy returns up to n processes with a known value, highest first.
-func topBy(ps []ProcessView, n int, val func(ProcessView) (float64, bool)) []ProcessView {
-	var known []ProcessView
-	for _, p := range ps {
-		if _, ok := val(p); ok {
-			known = append(known, p)
-		}
-	}
-	sort.SliceStable(known, func(i, j int) bool {
-		a, _ := val(known[i])
-		b, _ := val(known[j])
-		return a > b
-	})
-	if len(known) > n {
-		known = known[:n]
-	}
-	return known
-}
-
-func byCPU(p ProcessView) (float64, bool) {
-	if p.CPUPercent == nil {
-		return 0, false
-	}
-	return *p.CPUPercent, true
-}
-
-func byRSS(p ProcessView) (float64, bool) {
-	if p.RSSBytes == nil {
-		return 0, false
-	}
-	return float64(*p.RSSBytes), true
-}
 
 func table(w io.Writer) *tabwriter.Writer { return tabwriter.NewWriter(w, 0, 0, 2, ' ', 0) }
 
@@ -122,7 +51,7 @@ func strOr(p *string, def string) string {
 	return *p
 }
 
-func printProcesses(w io.Writer, title string, ps []ProcessView) {
+func printProcesses(w io.Writer, title string, ps []report.ProcessView) {
 	fmt.Fprintf(w, "\n%s\n", title)
 	tw := table(w)
 	fmt.Fprintln(tw, "  PID\tNAME\tCPU\tMEMORY\tUSER\tWORKING DIR")
@@ -133,16 +62,18 @@ func printProcesses(w io.Writer, title string, ps []ProcessView) {
 	tw.Flush()
 }
 
-func printListeners(w io.Writer, ls []ListenerView) {
+func printListeners(w io.Writer, ls []report.ListenerView) {
 	tw := table(w)
 	fmt.Fprintln(tw, "  PROTO\tADDRESS\tPORT\tPID\tPROCESS\tUSER")
 	for _, l := range ls {
-		name := strOr(l.ProcessName, unknownMark)
+		name := truncate(strOr(l.ProcessName, unknownMark), 28)
 		if l.PID == nil {
 			name = "unknown (permission)"
 		}
-		fmt.Fprintf(tw, "  %s\t%s\t%d\t%s\t%s\t%s\n", l.Protocol, l.Address, l.Port, fmtPID(l.PID),
-			truncate(name, 28), strOr(l.User, unknownMark))
+		if l.Container != nil {
+			name += " → container " + *l.Container
+		}
+		fmt.Fprintf(tw, "  %s\t%s\t%d\t%s\t%s\t%s\n", l.Protocol, l.Address, l.Port, fmtPID(l.PID), name, strOr(l.User, unknownMark))
 	}
 	tw.Flush()
 }
@@ -163,6 +94,96 @@ func printFilesystems(w io.Writer, fs []domain.Filesystem) {
 			humanBytes(int64(f.UsedBytes)), humanBytes(int64(f.AvailableBytes)), pct)
 	}
 	tw.Flush()
+}
+
+func printContainers(w io.Writer, cs []domain.Container) {
+	tw := table(w)
+	fmt.Fprintln(tw, "  NAME\tSTATE\tHEALTH\tPORTS\tIMAGE\tCOMPOSE")
+	for _, c := range cs {
+		health := "-"
+		if c.Health != nil {
+			health = *c.Health
+		}
+		compose := "-"
+		if c.ComposeProject != "" {
+			compose = c.ComposeProject + "/" + c.ComposeService
+		}
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\n", truncate(c.Name, 28), c.State, health, fmtBindings(c.Ports), truncate(c.Image, 32), compose)
+	}
+	tw.Flush()
+}
+
+// fmtBindings shows each host port once, e.g. "8080->80/tcp, 127.0.0.1:6379->6379/tcp".
+func fmtBindings(ps []domain.PortBinding) string {
+	if len(ps) == 0 {
+		return "-"
+	}
+	seen := map[string]bool{}
+	var parts []string
+	for _, p := range ps {
+		host := fmt.Sprint(p.HostPort)
+		if p.HostIP != "" && p.HostIP != "0.0.0.0" && p.HostIP != "::" {
+			host = p.HostIP + ":" + host
+		}
+		s := fmt.Sprintf("%s->%d/%s", host, p.ContainerPort, p.Protocol)
+		if !seen[s] {
+			seen[s] = true
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// fmtLinked summarizes linked processes, e.g. "node, esbuild (5 total)".
+func fmtLinked(ps []report.LinkedProcess) string {
+	if len(ps) == 0 {
+		return "-"
+	}
+	seen := map[string]bool{}
+	var names []string
+	for _, p := range ps {
+		if !seen[p.Name] {
+			seen[p.Name] = true
+			names = append(names, p.Name)
+		}
+	}
+	s := strings.Join(names[:min(len(names), 3)], ", ")
+	if len(ps) > 3 {
+		s += fmt.Sprintf(" (%d total)", len(ps))
+	}
+	return truncate(s, 40)
+}
+
+func fmtInts(xs []int) string {
+	if len(xs) == 0 {
+		return "-"
+	}
+	parts := make([]string, len(xs))
+	for i, x := range xs {
+		parts[i] = fmt.Sprint(x)
+	}
+	return strings.Join(parts, " ")
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func pressure(p *int) string {
+	if p == nil {
+		return ""
+	}
+	switch *p {
+	case 0, 1:
+		return " (memory pressure normal)"
+	case 2:
+		return " (memory pressure: warning)"
+	default:
+		return " (memory pressure: critical)"
+	}
 }
 
 // printRuns lists collector problems. Healthy collectors are not shown.

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/mranandkumarsharma/forge/internal/platform"
+	"github.com/mranandkumarsharma/forge/internal/report"
 )
 
 func forgeHome(t *testing.T, config string) string {
@@ -49,7 +50,7 @@ func TestInspectJSON(t *testing.T) {
 	if code != ExitOK {
 		t.Fatalf("exit %d: %s", code, errs)
 	}
-	rep := decode[InspectReport](t, out)
+	rep := decode[report.Inspect](t, out)
 	if rep.SnapshotID == 0 || rep.Host == nil || rep.ProcessCount < 10 || len(rep.TopCPU) != 3 || len(rep.TopMemory) != 3 {
 		t.Fatalf("report = %+v", rep)
 	}
@@ -76,7 +77,7 @@ func TestPortsFindsOwnListener(t *testing.T) {
 	if code != ExitOK {
 		t.Fatalf("exit %d: %s", code, errs)
 	}
-	rep := decode[PortsReport](t, out)
+	rep := decode[report.Ports](t, out)
 	if len(rep.Listeners) != 1 {
 		t.Fatalf("listeners = %+v", rep.Listeners)
 	}
@@ -103,7 +104,7 @@ func TestDiskMeasuresMonitoredDirs(t *testing.T) {
 	if code != ExitOK {
 		t.Fatalf("exit %d: %s", code, errs)
 	}
-	rep := decode[DiskReport](t, out)
+	rep := decode[report.Disk](t, out)
 	if len(rep.Filesystems) == 0 || len(rep.Directories) != 1 || rep.Directories[0].Files != 1 || rep.Directories[0].AllocatedBytes < 50_000 {
 		t.Fatalf("report = %+v", rep)
 	}

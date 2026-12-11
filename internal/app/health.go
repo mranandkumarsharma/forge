@@ -6,75 +6,20 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"sort"
 	"strings"
 	"time"
 
-	"github.com/mranandkumarsharma/forge/internal/collectors/docker"
-	"github.com/mranandkumarsharma/forge/internal/correlate"
 	"github.com/mranandkumarsharma/forge/internal/domain"
+	"github.com/mranandkumarsharma/forge/internal/engine"
 	"github.com/mranandkumarsharma/forge/internal/output"
 	"github.com/mranandkumarsharma/forge/internal/platform"
-	"github.com/mranandkumarsharma/forge/internal/rules"
+	"github.com/mranandkumarsharma/forge/internal/report"
 	"github.com/mranandkumarsharma/forge/internal/store"
 )
 
 func init() {
 	commands["health"] = command{"Check the environment and report evidence-backed findings", runHealth}
 	commands["explain"] = command{"Show the evidence behind a finding: forge explain <finding-id>", runExplain}
-}
-
-// analysis is a full collection plus correlation and rules.
-type analysis struct {
-	snap  store.Snapshot
-	graph correlate.Graph
-}
-
-// analyze collects everything health needs, correlates, and evaluates rules.
-// Results are attached to the snapshot; the caller saves it.
-func analyze(ctx context.Context, s *session, command string) (analysis, error) {
-	var dirs []string
-	for _, d := range s.cfg.MonitoredDirs {
-		dirs = append(dirs, d.Path)
-	}
-	snap := gather(ctx, command, plan{host: true, processes: true, ports: true, mounts: true, docker: true,
-		dirs: dirs, projects: s.projectOptions()})
-
-	prior := map[string]rules.PriorDir{}
-	if len(dirs) > 0 {
-		usage, at, err := s.store.PriorDirUsage(ctx, dirs, snap.TakenAt)
-		if err != nil {
-			return analysis{}, fmt.Errorf("reading previous measurements: %w", err)
-		}
-		for p, u := range usage {
-			prior[p] = rules.PriorDir{Usage: u, TakenAt: at[p]}
-		}
-	}
-
-	collected := map[string]bool{}
-	for _, r := range snap.Runs {
-		collected[r.Collector] = r.Status != domain.RunFailed
-	}
-	g := correlate.Build(correlate.Input{
-		Processes: snap.Processes, Listeners: snap.Listeners, Docker: snap.Docker,
-		Projects: snap.Projects, Forwarders: docker.Forwarders,
-	})
-	snap.Relationships = g.Relationships
-	snap.Findings = rules.Evaluate(rules.Input{
-		Host: snap.Host, Processes: snap.Processes, Listeners: snap.Listeners, Docker: snap.Docker,
-		Filesystems: snap.Filesystems, Dirs: snap.Dirs, PriorDirs: prior, Graph: g,
-		Expectations: s.cfg.Expectations, Monitored: s.cfg.MonitoredDirs, Collected: collected,
-	})
-	return analysis{snap: snap, graph: g}, nil
-}
-
-// HealthReport is the JSON shape of `forge health --json`.
-type HealthReport struct {
-	SnapshotID   int64                 `json:"snapshot_id"`
-	TakenAt      time.Time             `json:"taken_at"`
-	Findings     []domain.Finding      `json:"findings"`
-	Expectations int                   `json:"expectations_configured"`
-	Collectors   []domain.CollectorRun `json:"collectors"`
 }
 
 func runHealth(ctx context.Context, env *Env, args []string) int {
@@ -89,37 +34,30 @@ func runHealth(ctx context.Context, env *Env, args []string) int {
 	}
 	defer s.close()
 
-	a, err := analyze(ctx, s, "health")
+	a, err := engine.Analyze(ctx, s.cfg, s.store, "health", false)
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "forge health:", err)
 		return ExitFailure
 	}
-	id, saved := s.save(ctx, env, "health", a.snap)
-	rep := HealthReport{SnapshotID: id, TakenAt: a.snap.TakenAt, Findings: a.snap.Findings,
-		Expectations: len(s.cfg.Expectations), Collectors: a.snap.Runs}
-	if rep.Findings == nil {
-		rep.Findings = []domain.Finding{}
-	}
-
+	id, saved := s.save(ctx, env, "health", a.Snap)
+	rep := report.BuildHealth(a.Snap, id, s.cfg)
 	if *asJSON {
-		if err := output.JSON(env.Stdout, "health", rep); err != nil {
+		if !emitJSON(env, "health", rep) {
 			return ExitFailure
 		}
 	} else {
 		printHealth(env.Stdout, rep)
 	}
-	if code := exitFor(a.snap, saved); code != ExitOK {
+	if code := exitFor(a.Snap, saved); code != ExitOK {
 		return code
 	}
-	for _, f := range rep.Findings {
-		if f.Severity.Rank() >= domain.SeverityWarning.Rank() {
-			return ExitFindings
-		}
+	if rep.HasProblems() {
+		return ExitFindings
 	}
 	return ExitOK
 }
 
-func printHealth(w io.Writer, rep HealthReport) {
+func printHealth(w io.Writer, rep report.Health) {
 	counts := map[domain.Severity]int{}
 	for _, f := range rep.Findings {
 		counts[f.Severity]++
@@ -209,77 +147,4 @@ func runExplain(ctx context.Context, env *Env, args []string) int {
 		fmt.Fprintf(w, "\nThis was observed %s ago. Run 'forge health' to check whether it still applies.\n", age.Round(time.Minute))
 	}
 	return ExitOK
-}
-
-// ---- projects with correlation ----
-
-// ProjectView is a project with what is running for it.
-type ProjectView struct {
-	domain.Project
-	Processes  []LinkedProcess `json:"processes"`
-	Ports      []int           `json:"ports"`
-	Containers []string        `json:"containers"`
-}
-
-// LinkedProcess is a process linked to a project, with link confidence.
-type LinkedProcess struct {
-	PID        int               `json:"pid"`
-	Name       string            `json:"name"`
-	Confidence domain.Confidence `json:"confidence"`
-	Evidence   string            `json:"evidence"`
-}
-
-func projectViews(snap store.Snapshot, g correlate.Graph) []ProjectView {
-	byRoot := map[string]*ProjectView{}
-	var out []*ProjectView
-	for _, p := range snap.Projects {
-		v := &ProjectView{Project: p, Processes: []LinkedProcess{}, Ports: []int{}, Containers: []string{}}
-		byRoot[p.Root] = v
-		out = append(out, v)
-	}
-	pidRoot := map[int]string{}
-	for _, p := range snap.Processes {
-		if l, ok := g.ProcessProject[p.ProcessKey]; ok {
-			if v := byRoot[l.Root]; v != nil {
-				v.Processes = append(v.Processes, LinkedProcess{PID: p.PID, Name: p.Name, Confidence: l.Confidence, Evidence: l.Evidence})
-				pidRoot[p.PID] = l.Root
-			}
-		}
-	}
-	seenPort := map[string]bool{}
-	addPort := func(root string, port int) {
-		k := fmt.Sprint(root, port)
-		if v := byRoot[root]; v != nil && !seenPort[k] {
-			seenPort[k] = true
-			v.Ports = append(v.Ports, port)
-		}
-	}
-	for _, l := range snap.Listeners {
-		if l.Protocol != domain.TCP {
-			continue
-		}
-		if l.PID != nil {
-			if root, ok := pidRoot[*l.PID]; ok {
-				addPort(root, l.Port)
-			}
-		}
-		if c, ok := g.ListenerContainer[correlate.ListenerKey(l)]; ok {
-			if cl, ok := g.ContainerProject[c.ID]; ok {
-				addPort(cl.Root, l.Port)
-			}
-		}
-	}
-	if snap.Docker != nil {
-		for _, c := range snap.Docker.Containers {
-			if l, ok := g.ContainerProject[c.ID]; ok && byRoot[l.Root] != nil {
-				byRoot[l.Root].Containers = append(byRoot[l.Root].Containers, c.Name+" ("+c.State+")")
-			}
-		}
-	}
-	res := make([]ProjectView, 0, len(out))
-	for _, v := range out {
-		sort.Ints(v.Ports)
-		res = append(res, *v)
-	}
-	return res
 }
