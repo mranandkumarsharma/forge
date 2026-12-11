@@ -111,7 +111,7 @@ func (s *Service) collect(prev *Result, persist bool) (Result, error) {
 
 	opts := engine.Options{CPU: true}
 	if !persist && prev != nil {
-		opts.ReuseDirs = prev.Snap.Dirs // measure directories only when saving
+		opts.Reuse = &prev.Snap // walk directories and projects only when saving
 	}
 	a, err := s.Analyze(ctx, s.Config, s.Store, s.Command, opts)
 	if err != nil {

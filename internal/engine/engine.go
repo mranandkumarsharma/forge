@@ -150,11 +150,15 @@ func FullPlan(cfg config.Config, cpu bool) Plan {
 // Options tune Analyze.
 type Options struct {
 	CPU bool // sample CPU (adds CPUSample latency)
-	// ReuseDirs, if non-nil, replaces measuring monitored directories with
-	// these earlier results. Directory walks are the most expensive
-	// collection, so live views measure them only occasionally.
-	ReuseDirs []domain.DirUsage
+	// Reuse, if set, supplies monitored-directory sizes and discovered
+	// projects from an earlier snapshot instead of walking the filesystem
+	// again. Those walks are the most expensive collections and change
+	// slowly, so live views redo them only when saving a snapshot.
+	Reuse *store.Snapshot
 }
+
+// reusedCollectors are the collectors Options.Reuse replaces.
+var reusedCollectors = map[string]bool{filesystem.DirsName: true, projects.Name: true}
 
 // Analyze collects everything, correlates, and evaluates rules. Findings
 // and relationships are attached to the snapshot; the caller saves it.
@@ -162,12 +166,18 @@ type Options struct {
 func Analyze(ctx context.Context, cfg config.Config, st *store.Store, command string, o Options) (Analysis, error) {
 	p := FullPlan(cfg, o.CPU)
 	monitored := p.Dirs
-	if o.ReuseDirs != nil {
-		p.Dirs = nil
+	if o.Reuse != nil {
+		p.Dirs, p.Projects = nil, nil
 	}
 	snap := Gather(ctx, command, p)
-	if o.ReuseDirs != nil {
-		snap.Dirs = o.ReuseDirs
+	if o.Reuse != nil {
+		snap.Dirs, snap.Projects = o.Reuse.Dirs, o.Reuse.Projects
+		// Carry the reused collectors' status so their warnings stay visible.
+		for _, r := range o.Reuse.Runs {
+			if reusedCollectors[r.Collector] {
+				snap.Runs = append(snap.Runs, r)
+			}
+		}
 	}
 
 	prior := map[string]rules.PriorDir{}

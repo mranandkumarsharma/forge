@@ -43,7 +43,7 @@ var alwaysSkip = map[string]bool{"__MACOSX": true}
 // A directory containing any marker is a project; Forge does not descend into
 // it, so packages inside a monorepo are not reported as separate projects.
 // Symlinks are never followed. Hidden directories other than markers are
-// skipped.
+// skipped. Each directory is read once: markers are found in its listing.
 func Discover(ctx context.Context, o Options) ([]domain.Project, []domain.Warning, error) {
 	if o.MaxDirs <= 0 {
 		o.MaxDirs = 50_000
@@ -51,21 +51,13 @@ func Discover(ctx context.Context, o Options) ([]domain.Project, []domain.Warnin
 	if o.Budget <= 0 {
 		o.Budget = 5 * time.Second
 	}
-	exclude := map[string]bool{}
+	w := walker{opts: o, exclude: map[string]bool{}, deadline: time.Now().Add(o.Budget)}
 	for _, e := range o.Exclude {
-		exclude[e] = true
+		w.exclude[e] = true
 	}
-	deadline := time.Now().Add(o.Budget)
-	var (
-		out        []domain.Project
-		warns      []domain.Warning
-		visited    int
-		stopped    string
-		unreadable int
-	)
-
+	var warns []domain.Warning
 	for _, root := range o.Roots {
-		if stopped != "" {
+		if w.stopped != "" {
 			break
 		}
 		info, err := os.Stat(root)
@@ -76,77 +68,79 @@ func Discover(ctx context.Context, o Options) ([]domain.Project, []domain.Warnin
 			warns = append(warns, domain.Warning{Kind: domain.WarnUnavailable, Message: fmt.Sprintf("project root %s unreadable: %v", root, err)})
 			continue
 		}
-		rootDepth := depth(root)
-		err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				unreadable++
-				if d != nil && d.IsDir() && path != root {
-					return fs.SkipDir
-				}
-				return nil
-			}
-			if !d.IsDir() {
-				return nil
-			}
-			if path != root && (exclude[d.Name()] || d.Name()[0] == '.' || alwaysSkip[d.Name()]) {
-				return fs.SkipDir
-			}
-			visited++
-			if visited > o.MaxDirs {
-				stopped = fmt.Sprintf("directory limit %d reached", o.MaxDirs)
-				return errStop
-			}
-			if visited%256 == 0 {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				if time.Now().After(deadline) {
-					stopped = fmt.Sprintf("time budget %v exceeded", o.Budget)
-					return errStop
-				}
-			}
-			if markers := markersIn(path); len(markers) > 0 {
-				out = append(out, domain.Project{Root: path, Markers: markers})
-				return fs.SkipDir
-			}
-			if depth(path)-rootDepth >= o.MaxDepth {
-				return fs.SkipDir
-			}
-			return nil
-		})
-		if err != nil && !errors.Is(err, errStop) {
+		if err := w.visit(ctx, filepath.Clean(root), 0); err != nil && !errors.Is(err, errStop) {
 			return nil, nil, err
 		}
 	}
-	if stopped != "" {
-		warns = append(warns, domain.Warning{Kind: domain.WarnTimeout, Message: "project discovery incomplete: " + stopped})
+	if w.stopped != "" {
+		warns = append(warns, domain.Warning{Kind: domain.WarnTimeout, Message: "project discovery incomplete: " + w.stopped})
 	}
-	if unreadable > 0 {
-		warns = append(warns, domain.Warning{Kind: domain.WarnPermissionDenied, Message: fmt.Sprintf("%d directories under project roots were unreadable", unreadable)})
+	if w.unreadable > 0 {
+		warns = append(warns, domain.Warning{Kind: domain.WarnPermissionDenied, Message: fmt.Sprintf("%d directories under project roots were unreadable", w.unreadable)})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Root < out[j].Root })
-	return dedupe(out), warns, nil
+	sort.Slice(w.found, func(i, j int) bool { return w.found[i].Root < w.found[j].Root })
+	return dedupe(w.found), warns, nil
 }
 
-// markersIn returns the markers present in dir, in Markers order.
-func markersIn(dir string) []string {
-	var found []string
+type walker struct {
+	opts       Options
+	exclude    map[string]bool
+	deadline   time.Time
+	found      []domain.Project
+	visited    int
+	unreadable int
+	stopped    string
+}
+
+func (w *walker) visit(ctx context.Context, dir string, depth int) error {
+	w.visited++
+	if w.visited > w.opts.MaxDirs {
+		w.stopped = fmt.Sprintf("directory limit %d reached", w.opts.MaxDirs)
+		return errStop
+	}
+	if w.visited%256 == 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if time.Now().After(w.deadline) {
+			w.stopped = fmt.Sprintf("time budget %v exceeded", w.opts.Budget)
+			return errStop
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		w.unreadable++
+		return nil
+	}
+	present := map[string]bool{}
+	for _, e := range entries {
+		present[e.Name()] = true
+	}
+	var markers []string
 	for _, m := range Markers {
-		if _, err := os.Lstat(filepath.Join(dir, m)); err == nil {
-			found = append(found, m)
+		if present[m] {
+			markers = append(markers, m)
 		}
 	}
-	return found
-}
-
-func depth(p string) int {
-	n := 0
-	for _, c := range filepath.Clean(p) {
-		if c == filepath.Separator {
-			n++
+	if len(markers) > 0 {
+		w.found = append(w.found, domain.Project{Root: dir, Markers: markers})
+		return nil
+	}
+	if depth >= w.opts.MaxDepth {
+		return nil
+	}
+	for _, e := range entries {
+		name := e.Name()
+		// Type() comes from the directory listing: symlinks are not
+		// directories here, so they are never followed.
+		if !e.IsDir() || name[0] == '.' || w.exclude[name] || alwaysSkip[name] {
+			continue
+		}
+		if err := w.visit(ctx, filepath.Join(dir, name), depth+1); err != nil {
+			return err
 		}
 	}
-	return n
+	return nil
 }
 
 // dedupe drops projects found twice through overlapping roots.

@@ -99,7 +99,7 @@ func TestCancelledWaiterDoesNotFailOthers(t *testing.T) {
 	}
 }
 
-func TestPersistsAtMostEveryPeriodAndReusesDirs(t *testing.T) {
+func TestPersistsAtMostEveryPeriodAndReusesWalks(t *testing.T) {
 	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "forge.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -119,8 +119,11 @@ func TestPersistsAtMostEveryPeriodAndReusesDirs(t *testing.T) {
 	if r1.SnapshotID == 0 || r2.SnapshotID != 0 || r3.SnapshotID == 0 || r2.SavedID != r1.SnapshotID {
 		t.Fatalf("ids: %d %d(saved %d) %d", r1.SnapshotID, r2.SnapshotID, r2.SavedID, r3.SnapshotID)
 	}
-	if opts[0].ReuseDirs != nil || opts[1].ReuseDirs == nil || opts[2].ReuseDirs != nil {
-		t.Fatalf("dir reuse = %v %v %v", opts[0].ReuseDirs, opts[1].ReuseDirs, opts[2].ReuseDirs)
+	if opts[0].Reuse != nil || opts[1].Reuse == nil || opts[2].Reuse != nil {
+		t.Fatalf("reuse = %v %v %v", opts[0].Reuse, opts[1].Reuse, opts[2].Reuse)
+	}
+	if len(opts[1].Reuse.Dirs) != 1 {
+		t.Fatalf("previous directories not offered for reuse: %+v", opts[1].Reuse.Dirs)
 	}
 	var n int
 	st.DB().QueryRow(`SELECT COUNT(*) FROM snapshots WHERE command = 'dashboard'`).Scan(&n)

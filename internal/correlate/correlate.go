@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
-	"strings"
 
 	"github.com/mranandkumarsharma/forge/internal/domain"
 )
@@ -190,36 +189,38 @@ func (g *Graph) add(from, to domain.EntityRef, rel string, c domain.Confidence, 
 	g.Relationships = append(g.Relationships, domain.Relationship{From: from, To: to, Relation: rel, Confidence: c, Evidence: []string{ev}})
 }
 
-// projectRoots returns roots sorted longest first, so the most specific
-// project wins for nested paths.
-func projectRoots(ps []domain.Project) []string {
-	roots := make([]string, 0, len(ps))
+// rootSet finds the most specific project root containing a path by
+// walking up the path's ancestors: O(path depth), not O(number of roots).
+type rootSet map[string]bool
+
+func projectRoots(ps []domain.Project) rootSet {
+	rs := make(rootSet, len(ps))
 	for _, p := range ps {
-		roots = append(roots, filepath.Clean(p.Root))
+		rs[filepath.Clean(p.Root)] = true
 	}
-	sort.Slice(roots, func(i, j int) bool { return len(roots[i]) > len(roots[j]) })
-	return roots
+	return rs
 }
 
-// within reports whether path is root or inside it.
-func within(path, root string) bool {
-	path = filepath.Clean(path)
-	return path == root || strings.HasPrefix(path, root+string(filepath.Separator))
-}
-
-func findRoot(path string, roots []string) (string, bool) {
-	for _, r := range roots {
-		if within(path, r) {
-			return r, true
+func findRoot(path string, roots rootSet) (string, bool) {
+	if len(roots) == 0 || !filepath.IsAbs(path) {
+		return "", false
+	}
+	for p := filepath.Clean(path); ; {
+		if roots[p] {
+			return p, true
 		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return "", false
+		}
+		p = parent
 	}
-	return "", false
 }
 
 // directProjectLink links a process by its executable (high: a binary built
 // inside the project) or working directory (medium: commonly, not always,
 // the project the process serves).
-func directProjectLink(p domain.Process, roots []string) (Link, bool) {
+func directProjectLink(p domain.Process, roots rootSet) (Link, bool) {
 	if p.ExePath != nil {
 		if r, ok := findRoot(*p.ExePath, roots); ok {
 			return Link{Root: r, Confidence: domain.ConfidenceHigh, Evidence: "executable is inside the project: " + *p.ExePath}, true
@@ -235,7 +236,7 @@ func directProjectLink(p domain.Process, roots []string) (Link, bool) {
 
 // containerProjectLink links a container by its Compose working directory
 // (high) or a bind mount from inside the project (medium).
-func containerProjectLink(c domain.Container, roots []string) (Link, bool) {
+func containerProjectLink(c domain.Container, roots rootSet) (Link, bool) {
 	if c.ComposeWorkingDir != "" {
 		if r, ok := findRoot(c.ComposeWorkingDir, roots); ok {
 			return Link{Root: r, Confidence: domain.ConfidenceHigh, Evidence: "compose project working directory: " + c.ComposeWorkingDir}, true

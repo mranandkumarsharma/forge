@@ -103,11 +103,20 @@ func TestEveryRelationshipHasEvidence(t *testing.T) {
 	}
 }
 
-func TestWithin(t *testing.T) {
-	if within("/u/code/shopping", "/u/code/shop") {
-		t.Error("prefix match on a sibling directory")
+func TestFindRoot(t *testing.T) {
+	roots := projectRoots([]domain.Project{{Root: "/u/code/shop"}, {Root: "/u/code/shop/tools"}})
+	cases := map[string]string{
+		"/u/code/shop":           "/u/code/shop",
+		"/u/code/shop/web/x.go":  "/u/code/shop",
+		"/u/code/shop/tools/a/b": "/u/code/shop/tools", // most specific wins
+		"/u/code/shopping":       "",                   // sibling with a shared prefix
+		"/u/code":                "",
+		"relative/u/code/shop":   "",
 	}
-	if !within("/u/code/shop", "/u/code/shop") || !within("/u/code/shop/x", "/u/code/shop") {
-		t.Error("within failed")
+	for path, want := range cases {
+		got, ok := findRoot(path, roots)
+		if got != want || ok != (want != "") {
+			t.Errorf("findRoot(%q) = %q, %v; want %q", path, got, ok, want)
+		}
 	}
 }
