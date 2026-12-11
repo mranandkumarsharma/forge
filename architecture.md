@@ -425,8 +425,10 @@ forge dashboard [--port 0] [--no-open]
 
 ### Terminal dashboard (`internal/tui`)
 
-- Built with Bubble Tea (charmbracelet), the standard Go terminal UI framework, chosen over hand-rolled terminal handling for its keyboard, resize, and testing support.
-- Reads from `internal/live`; renders the same views as the CLI tables.
+- Built with Bubble Tea **v2** (`charm.land/bubbletea/v2`, `charm.land/lipgloss/v2`), chosen over hand-rolled terminal handling for its keyboard, resize, and testing support.
+- Not v1: Bubble Tea v1's package `init()` queries the terminal (OSC 11 background color, cursor position) whenever stdout is a TTY and waits up to 5 s per query for an answer. In a single-binary CLI that delayed and polluted every command, not just `forge top`. v2 has no `init()`; verified with a pseudo-terminal that never answers queries.
+- Reads from `internal/live`; renders the same documents as the CLI (`internal/report`). Tabs: Overview, Processes (sort, filter), Ports, Containers, Projects (active by default), Findings (evidence on enter).
+- When stdout is not a terminal, `forge top` prints `forge inspect` once instead.
 
 ### Future actions (P2)
 

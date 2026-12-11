@@ -34,7 +34,7 @@ put both somewhere else, for example for tests or demos.
 | `forge health [--json]` | done |
 | `forge explain <id> [--json]` | done (accepts the short ID after the colon) |
 | `forge history [--since 24h\|7d] [--json]` | done |
-| `forge top` (live terminal dashboard) | week 5 |
+| `forge top [--interval 2s]` | done (q quits, tab/1-6 switch, / filter, s sort) |
 | `forge dashboard [--port N] [--no-open]` | API done; web frontend week 5 |
 
 Exit codes: `0` success, `1` failure, `2` usage error, `3` `forge health` found warnings or errors.
