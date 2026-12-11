@@ -205,6 +205,10 @@ Starts a local web dashboard and prints its URL:
 - **Zero-config health:** suggest expectations from `docker-compose.yml`, `package.json` scripts, `.env`, and `Procfile`; one click to start watching.
 - **Cleanup center:** reclaimable space (node_modules, Docker images/volumes/build cache, language caches) with sizes; preview, confirm, files moved to the Trash.
 - **Notifications:** an optional per-user launchd agent checks every minute and sends a macOS notification when a problem appears.
+- **Start and logs:** start a project with a command found in its own files; view container logs and the output of processes Forge started.
+- **HTTP health checks:** an expectation can carry a local health URL; a failing URL on an open port is a finding.
+- **Per-project usage:** combined CPU and memory per project, live and over 24 hours.
+- **Menu bar:** ForgeBar shows the open problem count and opens the dashboard.
 
 ### P1 — Dashboards (built after correlation and findings exist)
 

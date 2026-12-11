@@ -26,10 +26,17 @@ says how Forge reports it, so a limitation never looks like a clean result.
 - **History is only as dense as snapshots.** Snapshots are saved by each CLI command and at most every 5 minutes while a dashboard or `forge top` is open. `forge history` reports the largest gap; charts break their lines across gaps.
 - **Finding IDs are stable per rule and subject.** A problem that moves to another port or container is a new finding.
 
+## Starting, logs, health checks
+
+- **Logs exist only for processes Forge started** (and for containers, via Docker). macOS does not let one program read another program's output, so servers you start in your own terminal show no logs in Forge.
+- **Start commands come only from the project's files** (`package.json` dev/start/serve, compose files, `Procfile`). Forge never runs a command typed into the UI. Started processes run detached in their own session and keep running after the dashboard closes.
+- **Health URLs must point to this Mac.** Forge does not follow redirects to other hosts and does not keep response bodies.
+
 ## Not tested
 
 - **Docker Desktop.** Forwarder process names (`com.docker.backend`, `vpnkit-bridge`) come from documentation. Colima 0.10.3 with Docker 29.5.2 is tested.
 - **Intel Macs and macOS versions other than 27.2.** The mach timebase conversion handles Intel, but has only run on Apple silicon.
+- **ForgeBar** is unsigned; macOS may ask for confirmation the first time it opens it.
 - **Developer ID signed builds.** Whether a signed and notarized Forge launched by another program still sees the full socket table is unknown.
 - **`tcp://` and `ssh://` Docker endpoints** are reported as unsupported.
 - **The web dashboard** was checked in Chrome only (screenshots of Overview, Findings, and History in light and dark mode; other tabs by component tests).
