@@ -2,11 +2,15 @@ import { useEffect, useState } from "react";
 import { usePoll } from "./hooks";
 import type { Health } from "./types";
 import { Overview } from "./views/Overview";
-import { ContainersView, PortsView, ProcessesView, ProjectsView } from "./views/Tables";
+import { ContainersView, PortsView, ProcessesView } from "./views/Tables";
+import { HomeView } from "./views/Home";
+import { CleanupView } from "./views/Cleanup";
+import { ActivityView } from "./views/Activity";
+import { ActionProvider } from "./components/Actions";
 import { FindingsView } from "./views/Findings";
 import { HistoryView } from "./views/History";
 
-const TABS = ["Overview", "Processes", "Ports", "Containers", "Projects", "Findings", "History"] as const;
+const TABS = ["Projects", "Overview", "Processes", "Ports", "Containers", "Findings", "History", "Cleanup", "Activity"] as const;
 type Tab = (typeof TABS)[number];
 
 interface Status {
@@ -24,7 +28,7 @@ function initialTab(): Tab {
   for (const t of [fromURL, saved]) {
     if (t && (TABS as readonly string[]).includes(t)) return t as Tab;
   }
-  return "Overview";
+  return "Projects";
 }
 
 export function App({ hasToken }: { hasToken: boolean }) {
@@ -60,13 +64,14 @@ export function App({ hasToken }: { hasToken: boolean }) {
   };
 
   return (
+    <ActionProvider>
     <div className="app">
       <div className="topbar">
         <span className="brand">Forge</span>
         <span className="muted">{status.data?.version}</span>
         <div className="status">
           <span>{health.data ? `Updated ${new Date(health.data.taken_at).toLocaleTimeString()}` : "Connecting…"}</span>
-          <span>Read-only</span>
+          <span title="Every change asks for confirmation first">Confirm-before-change</span>
           <label>
             <span className="muted">Theme </span>
             <select value={theme} onChange={(e) => setTheme(e.target.value as Theme)} aria-label="Theme">
@@ -92,10 +97,13 @@ export function App({ hasToken }: { hasToken: boolean }) {
         {tab === "Processes" && <ProcessesView interval={interval} />}
         {tab === "Ports" && <PortsView interval={interval} />}
         {tab === "Containers" && <ContainersView interval={interval} />}
-        {tab === "Projects" && <ProjectsView interval={interval} />}
+        {tab === "Projects" && <HomeView interval={interval} onOpenFinding={openFinding} />}
         {tab === "Findings" && <FindingsView interval={interval} selected={finding} onSelect={setFinding} />}
         {tab === "History" && <HistoryView />}
+        {tab === "Cleanup" && <CleanupView />}
+        {tab === "Activity" && <ActivityView />}
       </main>
     </div>
+    </ActionProvider>
   );
 }

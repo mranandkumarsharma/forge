@@ -30,13 +30,31 @@ export function setToken(t: string | null): void {
   token = t;
 }
 
-export async function getDoc<T>(path: string, signal?: AbortSignal): Promise<T> {
+export function getDoc<T>(path: string, signal?: AbortSignal): Promise<T> {
+  return request<T>("GET", path, undefined, signal);
+}
+
+// postDoc sends a JSON body to one of the few POST endpoints (actions,
+// open, watch, cleanup scan).
+export function postDoc<T>(path: string, body: unknown): Promise<T> {
+  return request<T>("POST", path, body);
+}
+
+async function request<T>(method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   if (!token) {
     throw new ApiError(401, "No session token. Open the link printed by 'forge dashboard'.");
   }
   let resp: Response;
   try {
-    resp = await fetch(`/api/v1/${path}`, { headers: { "X-Forge-Token": token }, signal, cache: "no-store" });
+    const headers: Record<string, string> = { "X-Forge-Token": token };
+    if (method === "POST") headers["Content-Type"] = "application/json";
+    resp = await fetch(`/api/v1/${path}`, {
+      method,
+      headers,
+      body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
+      signal,
+      cache: "no-store",
+    });
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") throw e;
     throw new ApiError(0, "Forge is not reachable. Is 'forge dashboard' still running?");

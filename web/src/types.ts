@@ -46,6 +46,7 @@ export interface Process {
   cpu_percent: number | null;
   rss_bytes: number | null;
   user: string;
+  start_time_ms: number;
 }
 
 export interface Listener {
@@ -208,4 +209,125 @@ export interface History {
   containers: Comparison;
   ports: Comparison;
   findings: Comparison;
+}
+
+// ---- actions ----
+
+export type ActionKind =
+  | "process.stop"
+  | "process.kill"
+  | "container.stop"
+  | "container.start"
+  | "container.restart"
+  | "port.free"
+  | "project.stop"
+  | "cleanup";
+
+export interface ActionRequest {
+  kind: ActionKind;
+  pid?: number;
+  start_time_ms?: number;
+  container_id?: string;
+  port?: number;
+  project?: string;
+  candidates?: string[];
+}
+
+export interface Plan {
+  id: string;
+  kind: ActionKind;
+  title: string;
+  steps: string[];
+  warnings: string[];
+  expires_at: string;
+}
+
+export interface StepResult {
+  description: string;
+  ok: boolean;
+  detail?: string;
+}
+
+export interface ActionResult {
+  plan_id: string;
+  title: string;
+  ok: boolean;
+  steps: StepResult[];
+}
+
+export interface ActionRecord {
+  id: number;
+  kind: string;
+  title: string;
+  executed_at: string;
+  ok: boolean;
+  steps: StepResult[];
+}
+
+// ---- home ----
+
+export interface Expectation {
+  name: string;
+  port: number;
+  owner?: string;
+  project?: string;
+}
+
+export interface Suggestion {
+  name: string;
+  port: number;
+  owner?: string;
+  project: string;
+  source: string;
+}
+
+export interface LinkedProcessFull extends LinkedProcess {
+  start_time_ms: number;
+  own: boolean;
+  ports: number[];
+}
+
+export interface ProjectCard {
+  root: string;
+  markers: string[];
+  name: string;
+  active: boolean;
+  branch?: string;
+  detached?: boolean;
+  changes: number | null;
+  processes: LinkedProcessFull[];
+  ports: number[];
+  watching: Expectation[];
+  suggestions: Suggestion[];
+  findings: Finding[];
+  container_details: Container[];
+}
+
+export interface Home {
+  snapshot_id: number;
+  taken_at: string;
+  projects: ProjectCard[];
+  other_findings: Finding[];
+  collectors: CollectorRun[];
+}
+
+// ---- cleanup ----
+
+export interface CleanupCandidate {
+  id: string;
+  kind: "dependencies" | "cache" | "docker-image" | "docker-volume" | "docker-build-cache";
+  title: string;
+  path?: string;
+  ref?: string;
+  bytes: number;
+  complete: boolean;
+  why: string;
+  warning?: string;
+}
+
+export interface CleanupScan {
+  at: string;
+  candidates: CleanupCandidate[];
+  total_bytes: number;
+  notes: string[];
 }

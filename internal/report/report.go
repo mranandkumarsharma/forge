@@ -20,6 +20,8 @@ import (
 type ProcessView struct {
 	domain.Process
 	User string `json:"user"`
+	// StartMS identifies the process for actions (PID + start time).
+	StartMS int64 `json:"start_time_ms"`
 }
 
 // ListenerView is a listener joined to its owning process.
@@ -66,7 +68,7 @@ func ProcessIndex(ps []domain.Process) map[int]domain.Process {
 func processViews(ps []domain.Process, names UserNames) []ProcessView {
 	out := make([]ProcessView, len(ps))
 	for i, p := range ps {
-		out[i] = ProcessView{Process: p, User: names.Name(p.UID, p.Own)}
+		out[i] = ProcessView{Process: p, User: names.Name(p.UID, p.Own), StartMS: p.StartTime.UnixMilli()}
 	}
 	return out
 }
@@ -272,6 +274,8 @@ type LinkedProcess struct {
 	Name       string            `json:"name"`
 	Confidence domain.Confidence `json:"confidence"`
 	Evidence   string            `json:"evidence"`
+	// Ports are the TCP ports this process listens on: a server.
+	Ports []int `json:"ports"`
 }
 
 // ProjectView is a project with what is running for it.
@@ -303,11 +307,22 @@ func BuildProjects(snap store.Snapshot, g correlate.Graph, id int64, roots []str
 		byRoot[p.Root] = v
 		order = append(order, v)
 	}
+	pidPorts := map[int][]int{}
+	for _, l := range snap.Listeners {
+		if l.Protocol == domain.TCP && l.PID != nil && !containsInt(pidPorts[*l.PID], l.Port) {
+			pidPorts[*l.PID] = append(pidPorts[*l.PID], l.Port)
+		}
+	}
 	pidRoot := map[int]string{}
 	for _, p := range snap.Processes {
 		if l, ok := g.ProcessProject[p.ProcessKey]; ok {
 			if v := byRoot[l.Root]; v != nil {
-				v.Processes = append(v.Processes, LinkedProcess{PID: p.PID, StartTime: p.StartTime.UnixMilli(), Own: p.Own, Name: p.Name, Confidence: l.Confidence, Evidence: l.Evidence})
+				ports := pidPorts[p.PID]
+				if ports == nil {
+					ports = []int{}
+				}
+				sort.Ints(ports)
+				v.Processes = append(v.Processes, LinkedProcess{PID: p.PID, StartTime: p.StartTime.UnixMilli(), Own: p.Own, Name: p.Name, Confidence: l.Confidence, Evidence: l.Evidence, Ports: ports})
 				pidRoot[p.PID] = l.Root
 			}
 		}
@@ -353,6 +368,15 @@ func BuildProjects(snap store.Snapshot, g correlate.Graph, id int64, roots []str
 		roots = []string{}
 	}
 	return Projects{SnapshotID: id, TakenAt: snap.TakenAt, Roots: roots, Projects: views, Collectors: snap.Runs}
+}
+
+func containsInt(xs []int, x int) bool {
+	for _, v := range xs {
+		if v == x {
+			return true
+		}
+	}
+	return false
 }
 
 // ---- health ----

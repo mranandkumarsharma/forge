@@ -26,6 +26,7 @@ test("without a token, explains how to open the dashboard", () => {
 
 test("overview shows host tiles, findings with labels, and limitations", async () => {
   setToken("a".repeat(64));
+  sessionStorage.setItem("forge.tab", "Overview");
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const url = String(input);
     if (url.includes("/status")) return doc("status", { version: "vtest", min_interval_ms: 2000 });

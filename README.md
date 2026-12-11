@@ -24,6 +24,36 @@ make            # builds web/ into internal/webui/dist, then the forge binary
 `~/Library/Application Support/Forge/forge.db` if absent. Set `FORGE_HOME` to
 put both somewhere else, for example for tests or demos.
 
+## Using the dashboard
+
+```bash
+make && ./forge dashboard
+```
+
+- **Projects** (home): your repos as cards — servers with clickable ports, containers, git branch and
+  uncommitted changes. Open a project in your editor, Finder, or Terminal; stop a server, a container,
+  or the whole project.
+- **Forge suggests watching**: services found in `docker-compose.yml`, `package.json`, `.env`, and
+  `Procfile`. Click **Watch** and Forge flags them when they stop or another process takes the port.
+- **Processes / Ports / Containers**: stop or force-stop your processes, free a port, start/stop/restart
+  containers.
+- **Cleanup**: scan for reclaimable space (node_modules, language caches, unused Docker data), pick
+  items, confirm. Folders go to the Trash.
+- **Activity**: every action Forge has taken.
+
+Every change shows a preview of exactly what will happen and needs a click on **Confirm**. Forge
+re-checks each target just before acting and refuses other users' processes and session-critical ones.
+
+### Notifications
+
+```bash
+cp forge ~/bin/forge          # install somewhere stable first
+~/bin/forge agent install     # checks every minute, notifies new and resolved problems
+~/bin/forge agent test        # send a test notification
+~/bin/forge agent status
+~/bin/forge agent uninstall
+```
+
 ## Commands
 
 | Command | Status |
@@ -39,7 +69,8 @@ put both somewhere else, for example for tests or demos.
 | `forge explain <id> [--json]` | done (accepts the short ID after the colon) |
 | `forge history [--since 24h\|7d] [--json]` | done |
 | `forge top [--interval 2s]` | done (q quits, tab/1-6 switch, / filter, s sort) |
-| `forge dashboard [--port N] [--no-open]` | done (overview, processes, ports, containers, projects, findings with evidence, history charts) |
+| `forge dashboard [--port N] [--no-open]` | done (projects home, actions with confirmation, cleanup, activity, history charts) |
+| `forge agent install\|uninstall\|status\|test` | done (background notifications) |
 
 Exit codes: `0` success, `1` failure, `2` usage error, `3` `forge health` found warnings or errors.
 

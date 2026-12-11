@@ -170,3 +170,45 @@ td.path { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-spa
   .chart .line { stroke: CanvasText; }
   .meter > div { background: Highlight; }
 }
+
+/* ---- buttons ---- */
+.btn {
+  border: 1px solid var(--border); background: var(--surface-1); border-radius: 6px;
+  padding: 5px 12px; cursor: pointer; white-space: nowrap;
+}
+.btn:hover:not(:disabled) { background: var(--hover); }
+.btn:disabled { opacity: 0.5; cursor: default; }
+.btn.small { padding: 2px 8px; font-size: 12px; }
+.btn.primary { background: var(--series-1); border-color: var(--series-1); color: #fff; }
+.btn.danger { background: var(--status-critical); border-color: var(--status-critical); color: #fff; }
+.btn-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+
+/* ---- confirmation dialog ---- */
+.modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: grid; place-items: center; z-index: 20; padding: 20px; }
+.modal { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 20px; width: min(560px, 100%); max-height: 85vh; overflow: auto; box-shadow: 0 10px 40px rgba(0,0,0,.3); }
+.modal h2 { font-size: 17px; margin: 0 0 8px; }
+.plan-steps { padding-left: 20px; margin: 8px 0 12px; }
+.plan-steps li { margin: 4px 0; overflow-wrap: anywhere; }
+.plan-steps.result { list-style: none; padding-left: 0; }
+.plan-steps.result .ok > span { color: var(--status-good); font-weight: 700; }
+.plan-steps.result .bad > span { color: var(--status-critical); font-weight: 700; }
+.modal-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.banner.warn { border-left: 4px solid var(--status-warning); }
+.banner.warn p { margin: 4px 0; }
+
+/* ---- project home ---- */
+.projects { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); align-items: start; }
+.project { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.project.has-problems { border-left: 4px solid var(--status-critical); }
+.project-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.project-head h3 { margin: 0; font-size: 16px; }
+.project .path { color: var(--text-secondary); font-family: var(--mono); font-size: 12px; margin: 2px 0 10px; overflow-wrap: anywhere; }
+.status-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: var(--axis); }
+.status-dot.on { background: var(--status-good); }
+.chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; color: var(--text-secondary); }
+.project section { margin-top: 10px; }
+.project section h4 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.row { display: flex; align-items: center; gap: 8px; padding: 3px 0; flex-wrap: wrap; }
+.row .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+a.portlink { font-family: var(--mono); color: var(--series-1); }
+.suggestion { background: var(--hover); border-radius: 6px; padding: 6px 8px; }

@@ -1,11 +1,13 @@
 import { usePoll } from "../hooks";
 import { bytes, home, pct } from "../format";
-import type { Container, Docker, Listener, Ports, ProcessRow, Processes, Project, Projects } from "../types";
+import type { Container, Docker, Listener, Ports, ProcessRow, Processes } from "../types";
 import { DataTable } from "../components/DataTable";
+import { useActions } from "../components/Actions";
 import { ErrorBanner, Limitations } from "./common";
 
 export function ProcessesView({ interval }: { interval: number }) {
-  const { data, error, stale } = usePoll<Processes>("processes", interval);
+  const { act, version } = useActions();
+  const { data, error, stale } = usePoll<Processes>("processes", interval, version);
   return (
     <div className={stale && data ? "stale" : undefined}>
       <ErrorBanner error={error} />
@@ -29,6 +31,21 @@ export function ProcessesView({ interval }: { interval: number }) {
                 sort: (p) => p.project ?? "",
               },
               { key: "cwd", title: "Working directory", render: (p) => home(p.cwd), className: "path mono" },
+              {
+                key: "act",
+                title: "",
+                render: (p) =>
+                  p.own ? (
+                    <span className="btn-row">
+                      <button className="btn small" onClick={() => act({ kind: "process.stop", pid: p.pid, start_time_ms: p.start_time_ms })}>
+                        Stop…
+                      </button>
+                      <button className="btn small" title="Force stop (SIGKILL)" onClick={() => act({ kind: "process.kill", pid: p.pid, start_time_ms: p.start_time_ms })}>
+                        Force…
+                      </button>
+                    </span>
+                  ) : null,
+              },
             ]}
           />
           <p className="muted">? = not visible to Forge without root (processes owned by other users).</p>
@@ -40,7 +57,8 @@ export function ProcessesView({ interval }: { interval: number }) {
 }
 
 export function PortsView({ interval }: { interval: number }) {
-  const { data, error, stale } = usePoll<Ports>("ports?udp=1", interval);
+  const { act, version } = useActions();
+  const { data, error, stale } = usePoll<Ports>("ports?udp=1", interval, version);
   return (
     <div className={stale && data ? "stale" : undefined}>
       <ErrorBanner error={error} />
@@ -70,6 +88,23 @@ export function PortsView({ interval }: { interval: number }) {
                 sort: (l) => l.process_name ?? "",
               },
               { key: "user", title: "User", render: (l) => l.user ?? "?", sort: (l) => l.user ?? "" },
+              {
+                key: "open",
+                title: "",
+                render: (l) =>
+                  l.protocol === "tcp" ? (
+                    <span className="btn-row">
+                      <a className="btn small" href={`http://localhost:${l.port}`} target="_blank" rel="noreferrer noopener">
+                        Open
+                      </a>
+                      {(l.user === "you" || l.container) && (
+                        <button className="btn small" onClick={() => act({ kind: "port.free", port: l.port })}>
+                          Free…
+                        </button>
+                      )}
+                    </span>
+                  ) : null,
+              },
             ]}
           />
         </div>
@@ -80,7 +115,8 @@ export function PortsView({ interval }: { interval: number }) {
 }
 
 export function ContainersView({ interval }: { interval: number }) {
-  const { data, error, stale } = usePoll<Docker>("docker", interval);
+  const { act, version } = useActions();
+  const { data, error, stale } = usePoll<Docker>("docker", interval, version);
   const d = data?.docker;
   return (
     <div className={stale && data ? "stale" : undefined}>
@@ -104,52 +140,27 @@ export function ContainersView({ interval }: { interval: number }) {
               { key: "ports", title: "Ports", render: (c) => [...new Set(c.ports.map((p) => `${p.host_port}→${p.container_port}`))].join(", ") || "–", className: "mono" },
               { key: "image", title: "Image", render: (c) => c.image, sort: (c) => c.image },
               { key: "compose", title: "Compose", render: (c) => (c.compose_project ? `${c.compose_project}/${c.compose_service ?? ""}` : "–") },
-            ]}
-            empty="No containers."
-          />
-        </div>
-      )}
-      <Limitations runs={data?.collectors} />
-    </div>
-  );
-}
-
-export function ProjectsView({ interval }: { interval: number }) {
-  const { data, error, stale } = usePoll<Projects>("projects", interval);
-  return (
-    <div className={stale && data ? "stale" : undefined}>
-      <ErrorBanner error={error} />
-      {data && (
-        <div className="card">
-          <p className="muted" style={{ marginTop: 0 }}>
-            Searched {data.roots.map(home).join(", ")}. Links by working directory are medium confidence.
-          </p>
-          <DataTable<Project>
-            rows={data.projects}
-            rowKey={(p) => p.root}
-            filterText={(p) => `${p.root} ${p.markers.join(" ")} ${p.processes.map((x) => x.name).join(" ")}`}
-            initialSort={{ key: "activity", desc: true }}
-            columns={[
-              { key: "root", title: "Project", render: (p) => home(p.root), sort: (p) => p.root, className: "mono" },
               {
-                key: "activity",
-                title: "Processes",
-                render: (p) =>
-                  p.processes.length ? (
-                    <span title={p.processes.map((x) => `${x.name} (${x.pid}): ${x.confidence} – ${x.evidence}`).join("\n")}>
-                      {[...new Set(p.processes.map((x) => x.name))].slice(0, 3).join(", ")}
-                      {p.processes.length > 3 && <span className="muted"> ({p.processes.length})</span>}
+                key: "act",
+                title: "",
+                render: (c) =>
+                  c.state === "running" ? (
+                    <span className="btn-row">
+                      <button className="btn small" onClick={() => act({ kind: "container.restart", container_id: c.id })}>
+                        Restart…
+                      </button>
+                      <button className="btn small" onClick={() => act({ kind: "container.stop", container_id: c.id })}>
+                        Stop…
+                      </button>
                     </span>
                   ) : (
-                    "–"
+                    <button className="btn small" onClick={() => act({ kind: "container.start", container_id: c.id })}>
+                      Start…
+                    </button>
                   ),
-                sort: (p) => p.processes.length + p.ports.length + p.containers.length,
               },
-              { key: "ports", title: "Ports", render: (p) => p.ports.join(" ") || "–", className: "mono" },
-              { key: "containers", title: "Containers", render: (p) => p.containers.join(", ") || "–" },
-              { key: "markers", title: "Markers", render: (p) => p.markers.map((m) => <span key={m} className="pill">{m}</span>) },
             ]}
-            empty="No projects found under the configured roots."
+            empty="No containers."
           />
         </div>
       )}
