@@ -41,6 +41,12 @@ jobs:
         env:
           CGO_ENABLED: "0"
         run: go build -o forge ./cmd/forge && ./forge version
+      - name: Build menu bar app
+        run: |
+          make menubar
+          printf '{"last_run":"%s","notified":{"a":"web is down"}}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > state.json
+          build/ForgeBar.app/Contents/MacOS/ForgeBar --summary state.json | tee out.txt
+          grep -q 'problems=1 agentMissing=false' out.txt
 
   web:
     name: Web dashboard

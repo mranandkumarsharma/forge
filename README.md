@@ -44,6 +44,15 @@ make && ./forge dashboard
 Every change shows a preview of exactly what will happen and needs a click on **Confirm**. Forge
 re-checks each target just before acting and refuses other users' processes and session-critical ones.
 
+### Menu bar
+
+```bash
+make menubar-install   # builds ForgeBar and copies it to ~/Applications
+```
+
+A hammer in the menu bar shows the number of open problems (from the background agent), lists them,
+and opens the dashboard. To start it at login, add ForgeBar in System Settings > General > Login Items.
+
 ### Notifications
 
 ```bash

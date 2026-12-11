@@ -1,5 +1,5 @@
 # Forge build. `make` builds the web dashboard and embeds it in the binary.
-.PHONY: all web forge test check smoke failure demo bench clean
+.PHONY: all web forge test check smoke failure demo bench clean menubar menubar-install
 
 all: web forge
 
@@ -30,6 +30,18 @@ bench:
 	go test -run '^$$' -bench . -benchtime 20x ./internal/correlate/ ./internal/collectors/network/ ./internal/collectors/projects/ ./internal/store/
 	./scripts/bench-cli.sh 10
 
+# ForgeBar: the menu bar companion (needs Xcode command line tools).
+menubar:
+	mkdir -p build/ForgeBar.app/Contents/MacOS
+	cp macos/ForgeBar/Info.plist build/ForgeBar.app/Contents/
+	swiftc -O -swift-version 5 -o build/ForgeBar.app/Contents/MacOS/ForgeBar macos/ForgeBar/main.swift
+
+menubar-install: menubar
+	mkdir -p $(HOME)/Applications
+	rm -rf $(HOME)/Applications/ForgeBar.app
+	cp -R build/ForgeBar.app $(HOME)/Applications/
+	open $(HOME)/Applications/ForgeBar.app
+
 clean:
-	rm -f forge
+	rm -rf forge build
 	find internal/webui/dist -mindepth 1 ! -name .keep -delete

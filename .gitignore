@@ -6,3 +6,4 @@
 .DS_Store
 /internal/webui/dist/*
 !/internal/webui/dist/.keep
+/build/
