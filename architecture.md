@@ -155,13 +155,14 @@ A PID can be reused. Process identity must account for process start time.
 
 CPU utilization requires two samples separated by an interval (default 500 ms). This interval is part of the inspection latency budget.
 
-Unprivileged visibility on macOS:
+Unprivileged visibility on macOS (measured; see `docs/platform-notes.md`):
 
-- All PIDs, names, and basic resource usage are visible.
-- Working directory and open files are visible only for processes owned by the current user.
-- Missing fields for other users' processes are recorded as `unknown (permission)`, never as empty or absent.
+- All PIDs, PPIDs, UIDs, names, start times, and executable paths are visible (`sysctl kern.proc.all`, `proc_pidpath`).
+- RSS, CPU time, and working directory via `proc_pidinfo` are visible only for processes owned by the current user.
+- RSS and CPU time for other users' processes come from one invocation of `/bin/ps` (setuid root), so Forge itself needs no privilege.
+- Working directory for other users' processes is recorded as `unknown (permission)`, never as empty or absent.
 
-Working-directory lookup uses `proc_pidinfo(PROC_PIDVNODEPATHINFO)` if the week-1 spike shows it is reliable without cgo (purego) or acceptable with cgo; otherwise a single batched `lsof -d cwd -Fn` subprocess with a timeout. The choice is recorded in `docs/platform-notes.md`.
+libproc is called through `purego` so Forge builds with `CGO_ENABLED=0`. Hand-written struct layouts are verified by a cgo-tagged test against the system headers.
 
 ### B. Network Collector
 
