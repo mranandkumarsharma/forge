@@ -30,9 +30,10 @@ const (
 	ContainerStop    Kind = "container.stop"
 	ContainerStart   Kind = "container.start"
 	ContainerRestart Kind = "container.restart"
-	PortFree         Kind = "port.free"    // stop whatever owns the port
-	ProjectStop      Kind = "project.stop" // stop a project's processes and containers
-	Cleanup          Kind = "cleanup"      // remove selected cleanup candidates
+	PortFree         Kind = "port.free"     // stop whatever owns the port
+	ProjectStop      Kind = "project.stop"  // stop a project's processes and containers
+	Cleanup          Kind = "cleanup"       // remove selected cleanup candidates
+	ProjectStart     Kind = "project.start" // run a start command found in the project
 )
 
 // Request asks for a preview. Only the fields relevant to Kind are used.
@@ -44,6 +45,7 @@ type Request struct {
 	Port        int      `json:"port,omitempty"`
 	Project     string   `json:"project,omitempty"`
 	Candidates  []string `json:"candidates,omitempty"` // cleanup candidate IDs
+	Runnable    string   `json:"runnable,omitempty"`   // start command ID (from discover.Runnables)
 }
 
 // Plan is a previewed action awaiting confirmation.

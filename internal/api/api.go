@@ -28,6 +28,7 @@ import (
 	"github.com/mranandkumarsharma/forge/internal/live"
 	"github.com/mranandkumarsharma/forge/internal/output"
 	"github.com/mranandkumarsharma/forge/internal/report"
+	"github.com/mranandkumarsharma/forge/internal/runner"
 	"github.com/mranandkumarsharma/forge/internal/store"
 	"github.com/mranandkumarsharma/forge/internal/webui"
 )
@@ -56,6 +57,10 @@ type Server struct {
 	ConfigPath string
 	// Scanner finds cleanup candidates; nil disables cleanup.
 	Scanner *cleanup.Scanner
+	// Runner knows the processes Forge started and their log files.
+	Runner *runner.Runner
+	// ContainerLogs reads container output; nil disables container logs.
+	ContainerLogs func(ctx context.Context, id string, tail int) (string, error)
 
 	caches homeCaches
 
@@ -137,6 +142,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/watch", s.watch)
 	mux.HandleFunc("POST /api/v1/cleanup/scan", s.cleanupScan)
 	mux.HandleFunc("GET /api/v1/cleanup", s.cleanupLast)
+	mux.HandleFunc("GET /api/v1/logs", s.logs)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no such endpoint")
 	})
@@ -379,6 +385,57 @@ func (s *Server) cleanupLast(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeDoc(w, "cleanup", s.Scanner.Last())
+}
+
+// Logs is a tail of output.
+type Logs struct {
+	Source string `json:"source"`
+	Text   string `json:"text"`
+}
+
+// logs returns the tail of a container's output (?container=ID) or of a
+// process Forge started (?runnable=ID or ?pid=N). Processes started outside
+// Forge have no readable output.
+func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	switch {
+	case q.Get("container") != "":
+		if s.ContainerLogs == nil {
+			writeError(w, http.StatusForbidden, "container logs are disabled")
+			return
+		}
+		text, err := s.ContainerLogs(r.Context(), q.Get("container"), 300)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		writeDoc(w, "logs", Logs{Source: "docker logs", Text: text})
+		return
+	case q.Get("runnable") != "" || q.Get("pid") != "":
+		if s.Runner == nil {
+			writeError(w, http.StatusForbidden, "logs are disabled")
+			return
+		}
+		var st runner.Started
+		var ok bool
+		if id := q.Get("runnable"); id != "" {
+			st, ok = s.Runner.ForRunnable(id)
+		} else {
+			pid, err := strconv.Atoi(q.Get("pid"))
+			if err != nil {
+				writeError(w, http.StatusBadRequest, "invalid pid")
+				return
+			}
+			st, ok = s.Runner.ForPID(pid)
+		}
+		if !ok {
+			writeError(w, http.StatusNotFound, "no log: Forge can only show output of processes it started; macOS does not let it read other processes' output")
+			return
+		}
+		writeDoc(w, "logs", Logs{Source: st.Log, Text: runner.Tail(st.Log, 64<<10)})
+		return
+	}
+	writeError(w, http.StatusBadRequest, "give container, runnable, or pid")
 }
 
 // OpenRequest asks to open a discovered project in an app.

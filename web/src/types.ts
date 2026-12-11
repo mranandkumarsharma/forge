@@ -221,6 +221,7 @@ export type ActionKind =
   | "container.restart"
   | "port.free"
   | "project.stop"
+  | "project.start"
   | "cleanup";
 
 export interface ActionRequest {
@@ -231,6 +232,7 @@ export interface ActionRequest {
   port?: number;
   project?: string;
   candidates?: string[];
+  runnable?: string;
 }
 
 export interface Plan {
@@ -301,6 +303,7 @@ export interface ProjectCard {
   suggestions: Suggestion[];
   findings: Finding[];
   container_details: Container[];
+  runnables: Runnable[];
 }
 
 export interface Home {
@@ -330,4 +333,21 @@ export interface CleanupScan {
   candidates: CleanupCandidate[];
   total_bytes: number;
   notes: string[];
+}
+
+export interface Runnable {
+  id: string;
+  project: string;
+  name: string;
+  kind: "process" | "compose";
+  argv: string[];
+  display: string;
+  source: string;
+  running_pid?: number;
+  has_log: boolean;
+}
+
+export interface Logs {
+  source: string;
+  text: string;
 }

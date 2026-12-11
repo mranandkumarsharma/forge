@@ -212,3 +212,11 @@ td.path { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-spa
 .row .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 a.portlink { font-family: var(--mono); color: var(--series-1); }
 .suggestion { background: var(--hover); border-radius: 6px; padding: 6px 8px; }
+
+/* ---- logs ---- */
+.modal.logs { width: min(960px, 100%); }
+.logtext {
+  background: var(--page); border: 1px solid var(--border); border-radius: 6px; padding: 10px;
+  max-height: 60vh; overflow: auto; font-family: var(--mono); font-size: 12px; line-height: 1.4;
+  white-space: pre-wrap; overflow-wrap: anywhere; margin: 0;
+}

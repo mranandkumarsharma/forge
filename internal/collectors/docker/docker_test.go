@@ -293,3 +293,17 @@ func TestEngineDropsConnection(t *testing.T) {
 		t.Fatal("truncated response accepted")
 	}
 }
+
+func TestDemux(t *testing.T) {
+	frame := func(stream byte, s string) []byte {
+		h := []byte{stream, 0, 0, 0, 0, 0, 0, byte(len(s))}
+		return append(h, s...)
+	}
+	b := append(frame(1, "hello\n"), frame(2, "oops\n")...)
+	if got := Demux(b); got != "hello\noops\n" {
+		t.Errorf("multiplexed = %q", got)
+	}
+	if got := Demux([]byte("tty output\n")); got != "tty output\n" {
+		t.Errorf("tty = %q", got)
+	}
+}

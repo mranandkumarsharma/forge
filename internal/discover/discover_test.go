@@ -78,3 +78,28 @@ func TestPortFlagForms(t *testing.T) {
 		}
 	}
 }
+
+func TestRunnables(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "shop")
+	os.MkdirAll(root, 0o700)
+	write(t, root, "package.json", `{"scripts": {"dev": "vite", "start": "node server.js"}}`)
+	write(t, root, "pnpm-lock.yaml", "")
+	write(t, root, "compose.yaml", "services: {db: {image: postgres}}")
+	write(t, root, "Procfile", "web: rails s\n# comment: no\nworker: sidekiq\n")
+	got := map[string]string{}
+	for _, r := range Runnables(root) {
+		got[r.Name] = r.Display
+		if r.ID == "" || r.Project != root {
+			t.Errorf("runnable = %+v", r)
+		}
+	}
+	want := map[string]string{"dev": "pnpm run dev", "compose": "docker compose -f compose.yaml up -d", "web": "/bin/sh -c rails s", "worker": "/bin/sh -c sidekiq"}
+	if len(got) != len(want) {
+		t.Fatalf("got %v", got)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s: %q, want %q", k, got[k], v)
+		}
+	}
+}

@@ -11,9 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mranandkumarsharma/forge/internal/discover"
 	"github.com/mranandkumarsharma/forge/internal/domain"
 	"github.com/mranandkumarsharma/forge/internal/engine"
 	"github.com/mranandkumarsharma/forge/internal/live"
+	"github.com/mranandkumarsharma/forge/internal/runner"
 	"github.com/mranandkumarsharma/forge/internal/store"
 )
 
@@ -288,5 +290,50 @@ func TestRealProcess(t *testing.T) {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("process still running")
+	}
+}
+
+type fakeStarter struct{ started []string }
+
+func (f *fakeStarter) Start(_ context.Context, rn discover.Runnable) (runner.Started, error) {
+	f.started = append(f.started, rn.Display)
+	return runner.Started{PID: 4242}, nil
+}
+func (f *fakeStarter) LogPath(rn discover.Runnable) string { return "/logs/" + rn.Name + ".log" }
+
+func TestStartProject(t *testing.T) {
+	p, _, _, _ := planner(t)
+	fs := &fakeStarter{}
+	rn := discover.Runnable{ID: "r1", Project: "/u/code/web", Name: "dev", Kind: "process", Argv: []string{"/bin/sh", "-c", "true"}, Display: "npm run dev", Source: "package.json"}
+	p.Runnables = func(root string) []discover.Runnable {
+		if root == "/u/code/web" {
+			return []discover.Runnable{rn}
+		}
+		return nil
+	}
+	p.Starter = fs
+	plan, err := p.Preview(context.Background(), Request{Kind: ProjectStart, Project: "/u/code/web", Runnable: "r1"}, world())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plan.Steps[0], "Run `npm run dev` in web") || !strings.Contains(strings.Join(plan.Warnings, " "), "already has servers running: node (PID 10)") {
+		t.Fatalf("plan = %+v", plan)
+	}
+	if len(fs.started) != 0 {
+		t.Fatal("started during preview")
+	}
+	// /u/code/web does not exist on this machine, so the re-check stops it.
+	res, _ := p.Execute(context.Background(), plan.ID)
+	if res.OK || len(fs.started) != 0 || !strings.Contains(res.Steps[0].Detail, "no longer exists") {
+		t.Fatalf("res = %+v", res)
+	}
+	// Commands are looked up by ID; unknown IDs and projects are refused.
+	for _, req := range []Request{
+		{Kind: ProjectStart, Project: "/u/code/web", Runnable: "evil"},
+		{Kind: ProjectStart, Project: "/etc", Runnable: "r1"},
+	} {
+		if _, err := p.Preview(context.Background(), req, world()); !errors.Is(err, ErrRefused) {
+			t.Errorf("%+v: err = %v", req, err)
+		}
 	}
 }

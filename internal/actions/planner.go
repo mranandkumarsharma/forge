@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -11,8 +12,10 @@ import (
 	"time"
 
 	"github.com/mranandkumarsharma/forge/internal/correlate"
+	"github.com/mranandkumarsharma/forge/internal/discover"
 	"github.com/mranandkumarsharma/forge/internal/domain"
 	"github.com/mranandkumarsharma/forge/internal/live"
+	"github.com/mranandkumarsharma/forge/internal/runner"
 )
 
 // OS is the process interface; replaced in tests.
@@ -42,6 +45,16 @@ type Planner struct {
 	Cleanup func(ctx context.Context, ids []string) ([]CleanupItem, error)
 	// ExitWait is how long a stop waits to confirm the process exited.
 	ExitWait time.Duration
+	// Runnables lists start commands for a project; Starter runs one.
+	// Both nil disables starting.
+	Runnables func(root string) []discover.Runnable
+	Starter   Starter
+}
+
+// Starter runs a start command; *runner.Runner implements it.
+type Starter interface {
+	Start(ctx context.Context, rn discover.Runnable) (runner.Started, error)
+	LogPath(rn discover.Runnable) string
 }
 
 // CleanupItem is one previewed cleanup removal.
@@ -99,6 +112,9 @@ func (p *Planner) Preview(ctx context.Context, req Request, res live.Result) (Pl
 
 	case ProjectStop:
 		return p.previewProject(req.Project, res)
+
+	case ProjectStart:
+		return p.previewStart(req, res)
 
 	case Cleanup:
 		if p.Cleanup == nil {
@@ -161,6 +177,71 @@ func (p *Planner) previewPort(port int, res live.Result) (Plan, error) {
 		warns = append(warns, fmt.Sprintf("Port %d has %d owners; all will be stopped.", port, len(steps)))
 	}
 	return p.register(PortFree, fmt.Sprintf("Free port %d", port), steps, warns)
+}
+
+// previewStart runs one of the project's own start commands. The command
+// is looked up server-side by ID; clients cannot supply commands.
+func (p *Planner) previewStart(req Request, res live.Result) (Plan, error) {
+	if p.Runnables == nil || p.Starter == nil {
+		return Plan{}, fmt.Errorf("%w: starting projects is not available", ErrRefused)
+	}
+	root := filepath.Clean(req.Project)
+	known := false
+	for _, pr := range res.Snap.Projects {
+		known = known || filepath.Clean(pr.Root) == root
+	}
+	if !known {
+		return Plan{}, fmt.Errorf("%w: not a discovered project", ErrRefused)
+	}
+	var rn discover.Runnable
+	for _, r := range p.Runnables(root) {
+		if r.ID == req.Runnable {
+			rn = r
+		}
+	}
+	if rn.ID == "" {
+		return Plan{}, fmt.Errorf("%w: that start command is no longer in the project's files", ErrRefused)
+	}
+	var warns, running []string
+	listening := map[int]bool{}
+	for _, l := range res.Snap.Listeners {
+		if l.PID != nil {
+			listening[*l.PID] = true
+		}
+	}
+	for _, proc := range res.Snap.Processes {
+		if l, ok := res.Graph.ProcessProject[proc.ProcessKey]; ok && l.Root == root && listening[proc.PID] {
+			running = append(running, fmt.Sprintf("%s (PID %d)", proc.Name, proc.PID))
+		}
+	}
+	if len(running) > 0 && rn.Kind == "process" {
+		warns = append(warns, "This project already has servers running: "+strings.Join(running, ", ")+". Starting another may fail on a busy port.")
+	}
+	if rn.Kind == "process" {
+		warns = append(warns, "Runs in the background and keeps running after the dashboard closes. Stop it from the project card.")
+	}
+	desc := fmt.Sprintf("Run `%s` in %s (from %s); output to %s", rn.Display, filepath.Base(root), rn.Source, p.Starter.LogPath(rn))
+	st := step{
+		describe: desc,
+		verify: func(context.Context) error {
+			if info, err := os.Stat(root); err != nil || !info.IsDir() {
+				return fmt.Errorf("%s no longer exists", root)
+			}
+			_, err := runner.LookPath(rn.Argv[0])
+			return err
+		},
+		run: func(ctx context.Context) (string, error) {
+			s, err := p.Starter.Start(ctx, rn)
+			if err != nil {
+				return "", err
+			}
+			if s.PID > 0 {
+				return fmt.Sprintf("started (PID %d)", s.PID), nil
+			}
+			return "started", nil
+		},
+	}
+	return p.register(ProjectStart, fmt.Sprintf("Start %s: %s", filepath.Base(root), rn.Display), []step{st}, warns)
 }
 
 // previewProject stops a project's servers: its processes that own

@@ -3,6 +3,8 @@ import { bytes, home, pct } from "../format";
 import type { Container, Docker, Listener, Ports, ProcessRow, Processes } from "../types";
 import { DataTable } from "../components/DataTable";
 import { useActions } from "../components/Actions";
+import { LogsDialog } from "../components/LogsDialog";
+import { useState } from "react";
 import { ErrorBanner, Limitations } from "./common";
 
 export function ProcessesView({ interval }: { interval: number }) {
@@ -116,6 +118,7 @@ export function PortsView({ interval }: { interval: number }) {
 
 export function ContainersView({ interval }: { interval: number }) {
   const { act, version } = useActions();
+  const [logs, setLogs] = useState<Container | null>(null);
   const { data, error, stale } = usePoll<Docker>("docker", interval, version);
   const d = data?.docker;
   return (
@@ -146,6 +149,9 @@ export function ContainersView({ interval }: { interval: number }) {
                 render: (c) =>
                   c.state === "running" ? (
                     <span className="btn-row">
+                      <button className="btn small" onClick={() => setLogs(c)}>
+                        Logs
+                      </button>
                       <button className="btn small" onClick={() => act({ kind: "container.restart", container_id: c.id })}>
                         Restart…
                       </button>
@@ -154,9 +160,14 @@ export function ContainersView({ interval }: { interval: number }) {
                       </button>
                     </span>
                   ) : (
-                    <button className="btn small" onClick={() => act({ kind: "container.start", container_id: c.id })}>
-                      Start…
-                    </button>
+                    <span className="btn-row">
+                      <button className="btn small" onClick={() => setLogs(c)}>
+                        Logs
+                      </button>
+                      <button className="btn small" onClick={() => act({ kind: "container.start", container_id: c.id })}>
+                        Start…
+                      </button>
+                    </span>
                   ),
               },
             ]}
@@ -164,6 +175,7 @@ export function ContainersView({ interval }: { interval: number }) {
           />
         </div>
       )}
+      {logs && <LogsDialog title={logs.name} query={`container=${encodeURIComponent(logs.id)}`} onClose={() => setLogs(null)} />}
       <Limitations runs={data?.collectors} />
     </div>
   );

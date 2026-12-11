@@ -101,8 +101,9 @@ const homeDoc = {
       ports: [3100], containers: [], watching: [],
       suggestions: [{ name: "shop", port: 3100, project: "/Users/me/code/shop", source: "package.json: npm run dev" }],
       findings: [], container_details: [],
+      runnables: [{ id: "r1", project: "/Users/me/code/shop", name: "dev", kind: "process", argv: ["pnpm", "run", "dev"], display: "pnpm run dev", source: "package.json", has_log: true }],
     },
-    { root: "/Users/me/code/idle", markers: ["go.mod"], name: "idle", active: false, changes: null, processes: [], ports: [], containers: [], watching: [], suggestions: [], findings: [], container_details: [] },
+    { root: "/Users/me/code/idle", markers: ["go.mod"], name: "idle", active: false, changes: null, processes: [], ports: [], containers: [], watching: [], suggestions: [], findings: [], container_details: [], runnables: [] },
   ],
 };
 
@@ -154,4 +155,28 @@ test("cleanup scans, then previews only the selected items", async () => {
   await screen.findByRole("dialog");
   const preview = calls.find((c) => c.url.includes("actions/preview"))!;
   expect(preview.body).toEqual({ kind: "cleanup", candidates: ["bb"] });
+});
+
+test("start runs only through the confirmation flow, and logs open in a viewer", async () => {
+  const calls = mockServer({
+    "/home": () => doc("home", homeDoc),
+    "actions/preview": () => doc("action-preview", { ...plan, kind: "project.start", title: "Start shop: pnpm run dev" }),
+    "/logs": () => doc("logs", { source: "/Users/me/Library/Logs/Forge/shop-dev.log", text: "ready on :3100" }),
+  });
+  render(
+    <ActionProvider>
+      <HomeView interval={0} onOpenFinding={() => {}} />
+    </ActionProvider>,
+  );
+  const card = await screen.findByRole("article", { name: "Project shop" });
+  fireEvent.click(within(card).getByText("Start…"));
+  await screen.findByText("Start shop: pnpm run dev?");
+  const preview = calls.find((c) => c.url.includes("actions/preview"))!;
+  expect(preview.body).toEqual({ kind: "project.start", project: "/Users/me/code/shop", runnable: "r1" });
+  expect(calls.some((c) => c.url.includes("execute"))).toBe(false);
+  fireEvent.click(screen.getByText("Cancel"));
+
+  fireEvent.click(within(card).getByText("Logs"));
+  expect(await screen.findByText("ready on :3100")).toBeTruthy();
+  expect(calls.some((c) => c.url.includes("logs?runnable=r1"))).toBe(true);
 });

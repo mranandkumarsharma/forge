@@ -5,6 +5,7 @@ import { home } from "../format";
 import type { Container, Home, ProjectCard, Suggestion } from "../types";
 import { useActions } from "../components/Actions";
 import { SeverityBadge } from "../components/Severity";
+import { LogsDialog } from "../components/LogsDialog";
 import { ErrorBanner, Limitations } from "./common";
 
 export function HomeView({ interval, onOpenFinding }: { interval: number; onOpenFinding: (id: string) => void }) {
@@ -79,6 +80,7 @@ export function HomeView({ interval, onOpenFinding }: { interval: number; onOpen
 
 function Project({ p, onOpenFinding, onChanged, onNote }: { p: ProjectCard; onOpenFinding: (id: string) => void; onChanged: () => void; onNote: (s: string) => void }) {
   const { act } = useActions();
+  const [logs, setLogs] = useState<{ title: string; query: string } | null>(null);
   // Servers (processes with listening ports) are what a project "runs";
   // everything else in the folder (shells, editors, tools) is folded away.
   const servers = p.processes.filter((x) => x.ports.length > 0);
@@ -174,11 +176,36 @@ function Project({ p, onOpenFinding, onChanged, onNote }: { p: ProjectCard; onOp
         </section>
       )}
 
+      {p.runnables.length > 0 && (
+        <section>
+          <h4>Start</h4>
+          {p.runnables.map((r) => (
+            <div key={r.id} className="row">
+              <span className="grow mono" title={`from ${r.source}`}>
+                {r.display}
+              </span>
+              {r.running_pid ? (
+                <span className="chip">running · PID {r.running_pid}</span>
+              ) : (
+                <button className="btn small primary" onClick={() => act({ kind: "project.start", project: p.root, runnable: r.id })}>
+                  Start…
+                </button>
+              )}
+              {r.has_log && (
+                <button className="btn small" onClick={() => setLogs({ title: `${p.name}: ${r.display}`, query: `runnable=${r.id}` })}>
+                  Logs
+                </button>
+              )}
+            </div>
+          ))}
+        </section>
+      )}
+
       {p.container_details.length > 0 && (
         <section>
           <h4>Containers</h4>
           {p.container_details.map((c) => (
-            <ContainerRow key={c.id} c={c} />
+            <ContainerRow key={c.id} c={c} onLogs={() => setLogs({ title: c.name, query: `container=${encodeURIComponent(c.id)}` })} />
           ))}
         </section>
       )}
@@ -234,11 +261,12 @@ function Project({ p, onOpenFinding, onChanged, onNote }: { p: ProjectCard; onOp
           </details>
         </section>
       )}
+      {logs && <LogsDialog title={logs.title} query={logs.query} onClose={() => setLogs(null)} />}
     </article>
   );
 }
 
-export function ContainerRow({ c }: { c: Container }) {
+export function ContainerRow({ c, onLogs }: { c: Container; onLogs?: () => void }) {
   const { act } = useActions();
   const running = c.state === "running";
   return (
@@ -246,6 +274,11 @@ export function ContainerRow({ c }: { c: Container }) {
       <span className="grow">
         {c.name} <span className="muted">{c.health ? `${c.state}, ${c.health}` : c.state}</span>
       </span>
+      {onLogs && (
+        <button className="btn small" onClick={onLogs}>
+          Logs
+        </button>
+      )}
       {running ? (
         <>
           <button className="btn small" onClick={() => act({ kind: "container.restart", container_id: c.id })}>

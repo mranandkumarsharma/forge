@@ -32,6 +32,15 @@ type ProjectCard struct {
 	Suggestions  []discover.Suggestion `json:"suggestions"` // not yet watched
 	Findings     []domain.Finding      `json:"findings"`
 	ContainerSet []domain.Container    `json:"container_details"`
+	Runnables    []RunnableView        `json:"runnables"`
+}
+
+// RunnableView is a start command plus whether Forge's last start of it is
+// still running.
+type RunnableView struct {
+	discover.Runnable
+	RunningPID int  `json:"running_pid,omitempty"`
+	HasLog     bool `json:"has_log"`
 }
 
 // Home is the project-first home document.
@@ -48,6 +57,7 @@ type homeCaches struct {
 	git gitinfo.Cache
 	mu  sync.Mutex
 	sug map[string]sugEntry
+	run map[string]runEntry
 }
 
 type sugEntry struct {
@@ -67,6 +77,25 @@ func (c *homeCaches) suggestions(root string) []discover.Suggestion {
 	out := discover.Suggest(root)
 	c.sug[root] = sugEntry{at: time.Now(), out: out}
 	return out
+}
+
+func (c *homeCaches) runnables(root string) []discover.Runnable {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.run == nil {
+		c.run = map[string]runEntry{}
+	}
+	if e, ok := c.run[root]; ok && time.Since(e.at) < 30*time.Second {
+		return e.out
+	}
+	out := discover.Runnables(root)
+	c.run[root] = runEntry{at: time.Now(), out: out}
+	return out
+}
+
+type runEntry struct {
+	at  time.Time
+	out []discover.Runnable
 }
 
 func (s *Server) home(w http.ResponseWriter, r *http.Request) {
@@ -93,12 +122,29 @@ func (s *Server) buildHome(r *http.Request, res live.Result) Home {
 		}
 	}
 
+	pidsRunning := map[int]bool{}
+	for _, p := range res.Snap.Processes {
+		pidsRunning[p.PID] = true
+	}
 	cards := make([]ProjectCard, 0, len(views))
 	portOwner := map[int]int{}         // port -> card index
 	containerOwner := map[string]int{} // container ID -> card index
 	for _, v := range views {
 		card := ProjectCard{ProjectView: v, Name: filepath.Base(v.Root), Active: v.Active(),
-			Watching: []config.Expectation{}, Suggestions: []discover.Suggestion{}, Findings: []domain.Finding{}, ContainerSet: []domain.Container{}}
+			Watching: []config.Expectation{}, Suggestions: []discover.Suggestion{}, Findings: []domain.Finding{}, ContainerSet: []domain.Container{},
+			Runnables: []RunnableView{}}
+		for _, rn := range s.caches.runnables(v.Root) {
+			rv := RunnableView{Runnable: rn}
+			if s.Runner != nil {
+				if st, ok := s.Runner.ForRunnable(rn.ID); ok {
+					rv.HasLog = true
+					if st.PID > 0 && pidsRunning[st.PID] {
+						rv.RunningPID = st.PID
+					}
+				}
+			}
+			card.Runnables = append(card.Runnables, rv)
+		}
 		card.Branch, card.Detached = gitinfo.Branch(v.Root)
 		if card.Active && card.Branch != "" {
 			card.Changes = s.caches.git.Changes(r.Context(), v.Root)
