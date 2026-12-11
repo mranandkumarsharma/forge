@@ -56,7 +56,7 @@ and opens the dashboard. To start it at login, add ForgeBar in System Settings >
 ### Notifications
 
 ```bash
-cp forge ~/bin/forge          # install somewhere stable first
+make install                  # builds and installs ~/bin/forge (safe for a running agent)
 ~/bin/forge agent install     # checks every minute, notifies new and resolved problems
 ~/bin/forge agent test        # send a test notification
 ~/bin/forge agent status

@@ -1,5 +1,5 @@
 # Forge build. `make` builds the web dashboard and embeds it in the binary.
-.PHONY: all web forge test check smoke failure demo bench clean menubar menubar-install
+.PHONY: all web forge install test check smoke failure demo bench clean menubar menubar-install
 
 all: web forge
 
@@ -8,6 +8,15 @@ web:
 
 forge:
 	CGO_ENABLED=0 go build -o forge ./cmd/forge
+
+# install copies forge to ~/bin by writing a new file and renaming it over
+# the old one. Overwriting a binary in place makes macOS kill it on next run
+# (its cached code signature no longer matches), including the agent's runs.
+install: all
+	mkdir -p $(HOME)/bin
+	cp forge $(HOME)/bin/forge.new
+	mv -f $(HOME)/bin/forge.new $(HOME)/bin/forge
+	@echo "Installed $(HOME)/bin/forge"
 
 test:
 	go vet ./...
