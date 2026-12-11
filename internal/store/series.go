@@ -23,7 +23,7 @@ type Series struct {
 
 // Commands whose snapshots evaluate rules; findings counts from other
 // snapshots would read as a misleading zero.
-const ruleCommands = `('health', 'dashboard', 'top')`
+const ruleCommands = `('health', 'dashboard', 'top', 'agent')`
 
 var metrics = map[string]struct{ unit, query string }{
 	"cpu": {"percent", `SELECT s.taken_at, h.cpu_percent FROM host_snapshots h JOIN snapshots s ON s.id = h.snapshot_id
