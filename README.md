@@ -4,17 +4,19 @@ Local, read-only observability for your macOS developer environment: what is
 running, which project owns it, what is using your resources, and why a local
 service is unhealthy.
 
-Status: week 4 (history and local API). JSON format: `docs/json-contract.md`. See `product_definition.md`, `architecture.md`,
+Status: week 5 (dashboards). JSON format: `docs/json-contract.md`. See `product_definition.md`, `architecture.md`,
 and `docs/platform-notes.md`.
 
 ## Build
 
-Requires Go 1.27+. No cgo, no Xcode tools.
+Requires Go 1.27+ (no cgo, no Xcode tools). The web dashboard additionally needs Node.js 20+ at build time only.
 
 ```bash
-CGO_ENABLED=0 go build -o forge ./cmd/forge
+make            # builds web/ into internal/webui/dist, then the forge binary
 ./forge doctor
 ```
+
+`CGO_ENABLED=0 go build ./cmd/forge` also works without Node; `forge dashboard` then serves the API and a page explaining how to build the frontend.
 
 `forge doctor` creates `~/.config/forge/config.yaml` (defaults) and
 `~/Library/Application Support/Forge/forge.db` if absent. Set `FORGE_HOME` to
@@ -35,19 +37,20 @@ put both somewhere else, for example for tests or demos.
 | `forge explain <id> [--json]` | done (accepts the short ID after the colon) |
 | `forge history [--since 24h\|7d] [--json]` | done |
 | `forge top [--interval 2s]` | done (q quits, tab/1-6 switch, / filter, s sort) |
-| `forge dashboard [--port N] [--no-open]` | API done; web frontend week 5 |
+| `forge dashboard [--port N] [--no-open]` | done (overview, processes, ports, containers, projects, findings with evidence, history charts) |
 
 Exit codes: `0` success, `1` failure, `2` usage error, `3` `forge health` found warnings or errors.
 
 ## Development
 
 ```bash
-gofmt -l .
-go vet ./...
-go test -race ./...
-./scripts/smoke.sh   # end-to-end, runs the real binary from a shell;
+make check           # gofmt, go vet, go test -race, web typecheck + lint + tests
+make smoke           # end-to-end: runs the real binary from a shell;
                      # includes Docker checks when the docker CLI reaches an engine
 ```
+
+Frontend development: run `./forge dashboard --port 7777 --no-open`, then `cd web && npm run dev`
+and open the Vite URL with the printed `#token=…` appended. Vite proxies `/api` to Forge.
 
 Run the built binary directly from a terminal. Under `go run`, macOS hides
 other processes' sockets from Forge (see `docs/platform-notes.md` section 4a);

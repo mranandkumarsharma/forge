@@ -194,12 +194,12 @@ func (m Model) processes() []report.ProcessView {
 	if m.res == nil {
 		return nil
 	}
-	ps := report.BuildProcesses(m.res.Snap, m.res.Graph, 0).Processes
+	rows := report.BuildProcesses(m.res.Snap, m.res.Graph, 0).Processes
 	f := strings.ToLower(m.filter)
-	out := ps[:0:0]
-	for _, p := range ps {
-		if f == "" || strings.Contains(strings.ToLower(p.Name), f) || strings.Contains(fmt.Sprint(p.PID), f) {
-			out = append(out, p)
+	var out []report.ProcessView
+	for _, r := range rows {
+		if f == "" || strings.Contains(strings.ToLower(r.Name), f) || strings.Contains(fmt.Sprint(r.PID), f) {
+			out = append(out, r.ProcessView)
 		}
 	}
 	less := map[procSort]func(a, b report.ProcessView) bool{

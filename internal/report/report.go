@@ -181,23 +181,33 @@ func BuildInspect(snap store.Snapshot, g *correlate.Graph, id int64, top int) In
 
 // ---- processes ----
 
+// ProcessRow is a process with its project link, if any.
+type ProcessRow struct {
+	ProcessView
+	Project           *string            `json:"project"`
+	ProjectConfidence *domain.Confidence `json:"project_confidence"`
+}
+
 // Processes is the full process list, used by the dashboards.
 type Processes struct {
 	SnapshotID int64                 `json:"snapshot_id"`
 	TakenAt    time.Time             `json:"taken_at"`
-	Processes  []ProcessView         `json:"processes"`
-	Projects   map[string]string     `json:"projects"` // process key -> project root
+	Processes  []ProcessRow          `json:"processes"`
 	Collectors []domain.CollectorRun `json:"collectors"`
 }
 
 // BuildProcesses lists every process with its project link, if any.
 func BuildProcesses(snap store.Snapshot, g correlate.Graph, id int64) Processes {
-	rep := Processes{SnapshotID: id, TakenAt: snap.TakenAt, Processes: processViews(snap.Processes, UserNames{}),
-		Projects: map[string]string{}, Collectors: snap.Runs}
-	for k, l := range g.ProcessProject {
-		rep.Projects[k.String()] = l.Root
+	views := processViews(snap.Processes, UserNames{})
+	rows := make([]ProcessRow, len(views))
+	for i, v := range views {
+		rows[i] = ProcessRow{ProcessView: v}
+		if l, ok := g.ProcessProject[v.ProcessKey]; ok {
+			root, conf := l.Root, l.Confidence
+			rows[i].Project, rows[i].ProjectConfidence = &root, &conf
+		}
 	}
-	return rep
+	return Processes{SnapshotID: id, TakenAt: snap.TakenAt, Processes: rows, Collectors: snap.Runs}
 }
 
 // ---- ports ----

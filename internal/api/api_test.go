@@ -16,6 +16,7 @@ import (
 	"github.com/mranandkumarsharma/forge/internal/engine"
 	"github.com/mranandkumarsharma/forge/internal/live"
 	"github.com/mranandkumarsharma/forge/internal/store"
+	"github.com/mranandkumarsharma/forge/internal/webui"
 )
 
 // startServer runs a server backed by a fake analysis and a real store.
@@ -178,10 +179,18 @@ func TestFindingAndHistoryFromStore(t *testing.T) {
 	}
 }
 
-func TestNotBuiltPage(t *testing.T) {
+func TestStaticPages(t *testing.T) {
 	_, base := startServer(t)
-	_, body := do(t, "GET", base+"/some/route", nil)
-	if !strings.Contains(body, "Forge dashboard") {
+	resp, body := do(t, "GET", base+"/some/route", nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	if _, built := webui.FS(); built {
+		// Single-page app: unknown paths serve index.html; no token needed.
+		if !strings.Contains(body, `<div id="root">`) {
+			t.Errorf("index.html not served for an app route: %s", body)
+		}
+	} else if !strings.Contains(body, "Forge dashboard") {
 		t.Errorf("fallback page not served: %s", body)
 	}
 }

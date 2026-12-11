@@ -422,6 +422,8 @@ forge dashboard [--port 0] [--no-open]
 - React, TypeScript, and Vite in its own folder with its own `package.json`. In development, Vite's dev server proxies `/api` to a running `forge dashboard --dev`.
 - For releases, `npm run build` output (`web/dist`) is embedded into the forge binary with `go:embed` (`internal/webui`), so users still install one binary and need no Node.js. Building Forge without the frontend falls back to a page explaining how to build it.
 - No external requests: no CDN, web fonts, or analytics.
+- Views: Overview (stat tiles with meters, findings, top processes, running containers), Processes, Ports, Containers, Projects (sortable, filterable tables), Findings (evidence panel from `/findings/{id}`), History (time range presets above small-multiple line charts from `/series`, plus first-vs-last changes). Deep links: `/?tab=History`.
+- Charts follow the dataviz method: one series per chart (no legend, no dual axes), 2px line with a 10% area wash, hairline grid, end label, crosshair + tooltip with the same readout from the keyboard, a table view, and lines that break across missing snapshots. Severity uses the fixed status colors always paired with an icon and a label. Light and dark use the palette's own steps (OS setting or the theme toggle).
 
 ### Terminal dashboard (`internal/tui`)
 

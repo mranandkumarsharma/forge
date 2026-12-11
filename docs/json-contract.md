@@ -26,7 +26,7 @@ The CLI and the API build `data` with the same functions (`internal/report`), so
 | Command / endpoint | `data` type (Go) | Notes |
 |---|---|---|
 | `inspect` | `report.Inspect` | `running_containers` is `null` when Docker is unavailable |
-| `processes` (API only) | `report.Processes` | `projects` maps process key `pid@start-ms` to project root |
+| `processes` (API only) | `report.Processes` | each row has `project` and `project_confidence` (`null` when unlinked) |
 | `ports` | `report.Ports` | `container` is set on engine-forwarder listeners |
 | `docker` | `report.Docker` | `docker` is `null` when the engine is unreachable |
 | `disk` | `report.Disk` | |
