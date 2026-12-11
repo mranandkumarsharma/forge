@@ -38,6 +38,42 @@ var metrics = map[string]struct{ unit, query string }{
 		FROM snapshots s WHERE s.command IN ` + ruleCommands + ` AND s.complete = 1 AND s.taken_at BETWEEN ? AND ? ORDER BY s.taken_at`},
 }
 
+// ProjectSeries returns a project's combined CPU ("cpu") or memory
+// ("memory") over time.
+func (s *Store) ProjectSeries(ctx context.Context, root, kind string, since, until time.Time, maxPoints int) (Series, error) {
+	col, unit := "cpu_percent", "percent"
+	switch kind {
+	case "cpu":
+	case "memory":
+		col, unit = "rss_bytes", "bytes"
+	default:
+		return Series{}, fmt.Errorf("unknown project metric %q (cpu or memory)", kind)
+	}
+	out := Series{Metric: "project_" + kind, Unit: unit, Points: []Point{}}
+	rows, err := s.db.QueryContext(ctx, `SELECT s.taken_at, u.`+col+` FROM project_usage u JOIN snapshots s ON s.id = u.snapshot_id
+		WHERE u.root = ? AND u.`+col+` IS NOT NULL AND s.complete = 1 AND s.taken_at BETWEEN ? AND ? ORDER BY s.taken_at`,
+		root, since.UnixMilli(), until.UnixMilli())
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ts int64
+		var v float64
+		if err := rows.Scan(&ts, &v); err != nil {
+			return out, err
+		}
+		out.Points = append(out.Points, Point{T: time.UnixMilli(ts), V: v})
+	}
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+	if maxPoints > 0 && len(out.Points) > maxPoints {
+		out.Points, out.Bucketed = bucket(out.Points, since, until, maxPoints), true
+	}
+	return out, nil
+}
+
 // Metrics lists the available series names.
 func Metrics() []string {
 	return []string{"cpu", "memory_available", "disk_free", "processes", "findings"}

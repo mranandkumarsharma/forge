@@ -305,6 +305,8 @@ export interface ProjectCard {
   findings: Finding[];
   container_details: Container[];
   runnables: Runnable[];
+  cpu_percent: number | null;
+  rss_bytes: number;
 }
 
 export interface Home {

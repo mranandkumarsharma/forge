@@ -296,7 +296,14 @@ func (s *Server) series(w http.ResponseWriter, r *http.Request) {
 		since = d
 	}
 	now := time.Now()
-	sr, err := s.Store.Series(r.Context(), r.URL.Query().Get("metric"), now.Add(-since), now, 300)
+	metric := r.URL.Query().Get("metric")
+	var sr store.Series
+	var err error
+	if kind, ok := strings.CutPrefix(metric, "project_"); ok {
+		sr, err = s.Store.ProjectSeries(r.Context(), r.URL.Query().Get("project"), kind, now.Add(-since), now, 300)
+	} else {
+		sr, err = s.Store.Series(r.Context(), metric, now.Add(-since), now, 300)
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

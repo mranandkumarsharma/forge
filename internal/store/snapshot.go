@@ -55,7 +55,7 @@ func (s *Store) SaveSnapshot(ctx context.Context, snap Snapshot) (int64, error) 
 
 	steps := []func(context.Context, *sql.Tx, int64, Snapshot) error{
 		saveRuns, saveHost, saveProcesses, saveListeners, saveFilesystems, saveDirs, saveDocker, saveProjects,
-		saveFindings, saveRelationships,
+		saveFindings, saveRelationships, saveProjectUsage,
 	}
 	for _, step := range steps {
 		if err := step(ctx, tx, id, snap); err != nil {
@@ -274,6 +274,61 @@ func saveRelationships(ctx context.Context, tx *sql.Tx, id int64, s Snapshot) er
 			r := s.Relationships[i]
 			evidence, _ := json.Marshal(r.Evidence)
 			return []any{id, string(r.From.Kind), r.From.Key, string(r.To.Kind), r.To.Key, r.Relation, string(evidence), string(r.Confidence)}
+		})
+}
+
+// ProjectUsage is the combined usage of one project's processes.
+type ProjectUsage struct {
+	CPUPercent *float64
+	RSSBytes   uint64
+	Processes  int
+}
+
+// UsageByProject sums CPU and memory of processes linked to each project
+// (from the snapshot's in_project relationships).
+func UsageByProject(s Snapshot) map[string]ProjectUsage {
+	procs := make(map[string]domain.Process, len(s.Processes))
+	for _, p := range s.Processes {
+		procs[p.ProcessKey.String()] = p
+	}
+	out := map[string]ProjectUsage{}
+	for _, r := range s.Relationships {
+		if r.Relation != "in_project" || r.From.Kind != domain.EntityProcess {
+			continue
+		}
+		p, ok := procs[r.From.Key]
+		if !ok {
+			continue
+		}
+		u := out[r.To.Key]
+		u.Processes++
+		if p.RSSBytes != nil {
+			u.RSSBytes += *p.RSSBytes
+		}
+		if p.CPUPercent != nil {
+			v := *p.CPUPercent
+			if u.CPUPercent != nil {
+				v += *u.CPUPercent
+			}
+			u.CPUPercent = &v
+		}
+		out[r.To.Key] = u
+	}
+	return out
+}
+
+func saveProjectUsage(ctx context.Context, tx *sql.Tx, id int64, s Snapshot) error {
+	usage := UsageByProject(s)
+	roots := make([]string, 0, len(usage))
+	for r := range usage {
+		roots = append(roots, r)
+	}
+	sort.Strings(roots)
+	return insertMany(ctx, tx, "project_usage",
+		`INSERT OR IGNORE INTO project_usage(snapshot_id, root, cpu_percent, rss_bytes, processes) VALUES (?, ?, ?, ?, ?)`,
+		len(roots), func(i int) []any {
+			u := usage[roots[i]]
+			return []any{id, roots[i], u.CPUPercent, int64(u.RSSBytes), u.Processes}
 		})
 }
 

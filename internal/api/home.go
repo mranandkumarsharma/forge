@@ -18,6 +18,7 @@ import (
 	"github.com/mranandkumarsharma/forge/internal/gitinfo"
 	"github.com/mranandkumarsharma/forge/internal/live"
 	"github.com/mranandkumarsharma/forge/internal/report"
+	"github.com/mranandkumarsharma/forge/internal/store"
 )
 
 // ProjectCard is one project on the home page.
@@ -33,6 +34,10 @@ type ProjectCard struct {
 	Findings     []domain.Finding      `json:"findings"`
 	ContainerSet []domain.Container    `json:"container_details"`
 	Runnables    []RunnableView        `json:"runnables"`
+	// Usage is the combined CPU (% of one core) and memory of the project's
+	// processes right now.
+	CPUPercent *float64 `json:"cpu_percent"`
+	RSSBytes   uint64   `json:"rss_bytes"`
 }
 
 // RunnableView is a start command plus whether Forge's last start of it is
@@ -126,6 +131,7 @@ func (s *Server) buildHome(r *http.Request, res live.Result) Home {
 	for _, p := range res.Snap.Processes {
 		pidsRunning[p.PID] = true
 	}
+	usage := store.UsageByProject(store.Snapshot{Processes: res.Snap.Processes, Relationships: res.Graph.Relationships})
 	cards := make([]ProjectCard, 0, len(views))
 	portOwner := map[int]int{}         // port -> card index
 	containerOwner := map[string]int{} // container ID -> card index
@@ -144,6 +150,9 @@ func (s *Server) buildHome(r *http.Request, res live.Result) Home {
 				}
 			}
 			card.Runnables = append(card.Runnables, rv)
+		}
+		if u, ok := usage[v.Root]; ok {
+			card.CPUPercent, card.RSSBytes = u.CPUPercent, u.RSSBytes
 		}
 		card.Branch, card.Detached = gitinfo.Branch(v.Root)
 		if card.Active && card.Branch != "" {

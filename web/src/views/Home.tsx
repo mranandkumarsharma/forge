@@ -1,11 +1,12 @@
 import { useMemo, useState } from "react";
 import { postDoc } from "../api";
 import { usePoll } from "../hooks";
-import { home } from "../format";
+import { bytes, home, pct } from "../format";
 import type { Container, Expectation, Home, ProjectCard, Suggestion } from "../types";
 import { useActions } from "../components/Actions";
 import { SeverityBadge } from "../components/Severity";
 import { LogsDialog } from "../components/LogsDialog";
+import { UsageDialog } from "../components/UsageDialog";
 import { ErrorBanner, Limitations } from "./common";
 
 export function HomeView({ interval, onOpenFinding }: { interval: number; onOpenFinding: (id: string) => void }) {
@@ -81,6 +82,7 @@ export function HomeView({ interval, onOpenFinding }: { interval: number; onOpen
 function Project({ p, onOpenFinding, onChanged, onNote }: { p: ProjectCard; onOpenFinding: (id: string) => void; onChanged: () => void; onNote: (s: string) => void }) {
   const { act } = useActions();
   const [logs, setLogs] = useState<{ title: string; query: string } | null>(null);
+  const [usage, setUsage] = useState(false);
   // Servers (processes with listening ports) are what a project "runs";
   // everything else in the folder (shells, editors, tools) is folded away.
   const servers = p.processes.filter((x) => x.ports.length > 0);
@@ -125,6 +127,16 @@ function Project({ p, onOpenFinding, onChanged, onNote }: { p: ProjectCard; onOp
         )}
       </div>
       <div className="path">{home(p.root)}</div>
+      {p.processes.length > 0 && (
+        <div className="row muted">
+          <span>
+            CPU {pct(p.cpu_percent, 0)} · memory {bytes(p.rss_bytes)} · {p.processes.length} process{p.processes.length === 1 ? "" : "es"}
+          </span>
+          <button className="btn small" onClick={() => setUsage(true)}>
+            Usage history
+          </button>
+        </div>
+      )}
       <div className="btn-row">
         <button className="btn small" onClick={() => open("editor")}>
           Open in editor
@@ -255,6 +267,7 @@ function Project({ p, onOpenFinding, onChanged, onNote }: { p: ProjectCard; onOp
         </section>
       )}
       {logs && <LogsDialog title={logs.title} query={logs.query} onClose={() => setLogs(null)} />}
+      {usage && <UsageDialog name={p.name} root={p.root} onClose={() => setUsage(false)} />}
     </article>
   );
 }

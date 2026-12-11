@@ -101,9 +101,10 @@ const homeDoc = {
       ports: [3100], containers: [], watching: [],
       suggestions: [{ name: "shop", port: 3100, project: "/Users/me/code/shop", source: "package.json: npm run dev" }],
       findings: [], container_details: [],
+      cpu_percent: 12.5, rss_bytes: 512 * 1024 ** 2,
       runnables: [{ id: "r1", project: "/Users/me/code/shop", name: "dev", kind: "process", argv: ["pnpm", "run", "dev"], display: "pnpm run dev", source: "package.json", has_log: true }],
     },
-    { root: "/Users/me/code/idle", markers: ["go.mod"], name: "idle", active: false, changes: null, processes: [], ports: [], containers: [], watching: [], suggestions: [], findings: [], container_details: [], runnables: [] },
+    { root: "/Users/me/code/idle", markers: ["go.mod"], name: "idle", active: false, changes: null, processes: [], ports: [], containers: [], watching: [], suggestions: [], findings: [], container_details: [], runnables: [], cpu_percent: null, rss_bytes: 0 },
   ],
 };
 
@@ -119,6 +120,7 @@ test("project home shows running projects with git state, ports, and suggestions
   expect(within(card).getByRole("link", { name: ":3100" }).getAttribute("href")).toBe("http://localhost:3100");
   expect(screen.queryByRole("article", { name: "Project idle" })).toBeNull(); // idle hidden by default
   expect(within(card).getByText("1 server")).toBeTruthy();
+  expect(within(card).getByText(/CPU 13% · memory 512 MiB · 2 processes/)).toBeTruthy();
   expect(within(card).getByText(/Other processes in this folder \(1\)/)).toBeTruthy(); // the shell is folded away
 
   fireEvent.click(within(card).getByText("Watch"));
