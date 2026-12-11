@@ -432,9 +432,9 @@ forge dashboard [--port 0] [--no-open]
 - Reads from `internal/live`; renders the same documents as the CLI (`internal/report`). Tabs: Overview, Processes (sort, filter), Ports, Containers, Projects (active by default), Findings (evidence on enter).
 - When stdout is not a terminal, `forge top` prints `forge inspect` once instead.
 
-### Future actions (P2)
+### Actions (`internal/actions`)
 
-Any action (stop a process, stop a container) will be a separate `POST` endpoint and TUI command that first returns a preview (what will happen, to which exact process identity or container ID), requires explicit confirmation, re-checks identity (PID plus start time) before acting, and writes an audit record. Not part of the MVP.
+Two steps, always: **preview** builds a plan (what will happen, to exactly which process identity, container ID, or files, with warnings) and stores it in memory with a random ID and a 2-minute expiry; **execute** takes that ID, re-checks identity immediately before acting (PID + start time; container ID; file still present), performs the action, and writes an audit record (`actions` table). Plans are single-use. Refused outright: other users' processes, PID 1, Forge itself and its parent, and session-critical processes (loginwindow, WindowServer). Process stop is SIGTERM; force stop (SIGKILL) is a separate action with its own preview. Files are moved to the Trash, never deleted in place.
 
 ## 10. Security and Privacy
 

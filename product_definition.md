@@ -198,6 +198,14 @@ Starts a local web dashboard and prints its URL:
 - `forge doctor`.
 - Performance benchmarks.
 
+### P1 — Interactive (added after the MVP, at the user's request)
+
+- **Actions with confirmation:** stop or force-stop a process, start/stop/restart a container, free a port. Each shows a preview, needs a confirm click, re-checks identity, and is written to an audit log.
+- **Project-first home:** repositories as cards with their processes, ports (open in browser), containers, and git branch/changes; open in editor, Finder, or Terminal; stop everything for a project.
+- **Zero-config health:** suggest expectations from `docker-compose.yml`, `package.json` scripts, `.env`, and `Procfile`; one click to start watching.
+- **Cleanup center:** reclaimable space (node_modules, Docker images/volumes/build cache, language caches) with sizes; preview, confirm, files moved to the Trash.
+- **Notifications:** an optional per-user launchd agent checks every minute and sends a macOS notification when a problem appears.
+
 ### P1 — Dashboards (built after correlation and findings exist)
 
 - Live terminal dashboard (`forge top`).
@@ -206,7 +214,6 @@ Starts a local web dashboard and prints its URL:
 
 ### P2 — Future expansion
 
-- Approved actions from the dashboards (stop a process, stop a container), each with a preview, explicit confirmation, and an audit record. Never automatic.
 - Background monitoring (periodic collection, e.g. via a per-user launchd agent; no root).
 - Configurable alerts.
 - Cleanup recommendations in dry-run mode.
@@ -458,4 +465,4 @@ Forge's first release is a read-only, CLI-first macOS tool with two read-only da
 
 The first proof of value is still not a dashboard. It is accurately answering real questions about a developer's machine faster than manually combining system commands. The dashboards are built after correlation and findings exist, and they present that same data.
 
-Mutating actions (stopping processes or containers) are deferred to P2 and always require a preview, explicit confirmation, and an audit record.
+After the MVP, actions were added at the user's request: stopping processes, controlling containers, and cleanup. Each requires a preview, explicit confirmation, an identity re-check, and an audit record. Observation remains read-only.

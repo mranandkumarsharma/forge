@@ -21,8 +21,8 @@ Forge is not a general-purpose AI agent, autonomous system optimizer, or cleanup
 
 ## 2. Non-Negotiable Rules
 
-1. Never mutate the user's machine during discovery.
-2. Never kill processes, stop containers, delete files, or prune Docker resources.
+1. Never mutate the user's machine during discovery. Collectors, correlation, rules, and reports stay read-only.
+2. Change the machine only through `internal/actions`, and only after the user confirms a preview. Every action: shows exactly what it will do (process name, PID, start time, project; container ID; files and sizes), re-checks identity immediately before acting (PID + start time, container ID, file still present), and writes an audit record. Nothing runs automatically or in bulk without that confirmation. Deleted files go to the Trash.
 3. Never collect secrets, environment variable values, credentials, or private keys.
 4. Do not assume Linux interfaces such as `/proc` exist.
 5. Do not require root for normal operation.
@@ -126,7 +126,7 @@ Test on an actual supported macOS version before claiming compatibility.
 
 - Respect the active Docker context.
 - Never switch contexts automatically.
-- Perform read-only inspection only.
+- Inspection is read-only. Container start/stop/restart and image, volume, or build-cache removal happen only through `internal/actions` after a confirmed preview.
 - Never invoke prune, remove, stop, kill, or volume mutation operations.
 - Treat an unavailable daemon as a warning.
 - Do not claim exact disk usage unless actually measured.
@@ -178,7 +178,7 @@ If information is unavailable, say so.
 
 - Dashboards only present data available from the CLI's JSON output. No collection, correlation, or rule logic in `internal/api`, `internal/tui`, or `web/`.
 - The API binds `127.0.0.1` only, requires the per-session token, and rejects unexpected `Host` headers. Never add CORS headers or bind other interfaces.
-- API endpoints are `GET` only until the approved-actions feature (P2) is explicitly scoped. Any future action needs a preview, explicit confirmation, a PID + start time (or container ID) re-check, and an audit record.
+- API endpoints are `GET`, except `POST /api/v1/actions/preview` and `POST /api/v1/actions/{plan}/execute` (and the non-mutating `open` helpers). Execute only accepts a plan ID from a preview issued by the same server run, unexpired, executed at most once.
 - Live views use `internal/live`; never run collectors in a tight loop per view.
 - The web frontend makes no external network requests (no CDN, fonts, analytics).
 - Frontend changes must pass `npm run lint`, `npm run typecheck`, and `npm test` in `web/`.
