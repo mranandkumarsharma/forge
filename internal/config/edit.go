@@ -34,9 +34,39 @@ func AddExpectation(path string, e Expectation) error {
 		if e.Project != "" {
 			add("project", e.Project, "!!str")
 		}
+		if e.URL != "" {
+			add("url", e.URL, "!!str")
+		}
 		seq.Content = append(seq.Content, m)
 		seq.Style = 0 // block style list, one expectation per line
 		return nil
+	})
+}
+
+// SetExpectationURL sets (or, with "", clears) an expectation's health URL.
+func SetExpectationURL(path, name, url string) error {
+	return editExpectations(path, func(seq *yaml.Node) error {
+		for _, item := range seq.Content {
+			if field(item, "name") != name {
+				continue
+			}
+			for i := 0; i+1 < len(item.Content); i += 2 {
+				if item.Content[i].Value == "url" {
+					if url == "" {
+						item.Content = append(item.Content[:i], item.Content[i+2:]...)
+					} else {
+						item.Content[i+1].Value = url
+					}
+					return nil
+				}
+			}
+			if url != "" {
+				item.Content = append(item.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "url"},
+					&yaml.Node{Kind: yaml.ScalarNode, Value: url, Tag: "!!str"})
+			}
+			return nil
+		}
+		return fmt.Errorf("no expectation named %q", name)
 	})
 }
 

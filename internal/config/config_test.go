@@ -159,3 +159,13 @@ func TestParseByteSize(t *testing.T) {
 		t.Errorf("String() = %s", s)
 	}
 }
+
+func TestExpectationURLMustBeLocal(t *testing.T) {
+	if _, err := Load(write(t, "expectations:\n  - {name: a, port: 80, url: \"http://example.com/health\"}\n")); err == nil {
+		t.Error("remote health URL accepted")
+	}
+	l, err := Load(write(t, "expectations:\n  - {name: a, port: 80, url: \"http://localhost/health\"}\n"))
+	if err != nil || l.Config.Expectations[0].URL != "http://localhost/health" {
+		t.Errorf("local URL: %v %+v", err, l.Config.Expectations)
+	}
+}

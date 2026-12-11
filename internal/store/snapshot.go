@@ -25,6 +25,7 @@ type Snapshot struct {
 	Dirs          []domain.DirUsage
 	Docker        *domain.Docker
 	Projects      []domain.Project
+	HTTPChecks    []domain.HTTPCheck // not persisted; findings carry the evidence
 	Findings      []domain.Finding
 	Relationships []domain.Relationship
 	Runs          []domain.CollectorRun

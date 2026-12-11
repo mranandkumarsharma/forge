@@ -37,6 +37,8 @@ type Input struct {
 	Monitored    []config.MonitoredDir
 	// Collected names the collectors that produced usable data this run.
 	Collected map[string]bool
+	// HTTPChecks are results for expectations with a health URL.
+	HTTPChecks []domain.HTTPCheck
 }
 
 // Rule IDs. Stable: they are part of finding IDs.
@@ -50,6 +52,7 @@ const (
 	RuleDiskLow          = "disk.low-space"
 	RuleMemoryPressure   = "memory.pressure"
 	RuleDirGrowth        = "directory.growth"
+	RuleHTTPUnhealthy    = "expectation.unhealthy"
 )
 
 // Evaluate runs every rule and returns findings sorted by severity, then ID.
@@ -60,6 +63,7 @@ func Evaluate(in Input) []domain.Finding {
 	out = append(out, disks(in)...)
 	out = append(out, memory(in)...)
 	out = append(out, dirGrowth(in)...)
+	out = append(out, httpHealth(in)...)
 	sort.SliceStable(out, func(i, j int) bool {
 		if a, b := out[i].Severity.Rank(), out[j].Severity.Rank(); a != b {
 			return a > b
@@ -197,6 +201,46 @@ func dockerStateEvidence(in Input, port int) []domain.Evidence {
 				break
 			}
 		}
+	}
+	return out
+}
+
+// ---- HTTP health ----
+
+// httpHealth reports expectations whose health URL fails while their port is
+// listening (a closed port is already expectation.not-listening).
+func httpHealth(in Input) []domain.Finding {
+	if !in.Collected["http"] {
+		return nil
+	}
+	byName := map[string]config.Expectation{}
+	for _, e := range in.Expectations {
+		byName[e.Name] = e
+	}
+	listening := map[int]bool{}
+	for _, l := range in.Listeners {
+		if l.Protocol == domain.TCP {
+			listening[l.Port] = true
+		}
+	}
+	var out []domain.Finding
+	for _, c := range in.HTTPChecks {
+		e, ok := byName[c.Name]
+		if !ok || c.Healthy() || (in.Collected["ports"] && !listening[e.Port]) {
+			continue
+		}
+		sev, result := domain.SeverityWarning, fmt.Sprintf("HTTP %d", c.Status)
+		if c.Error != "" {
+			sev, result = domain.SeverityError, c.Error
+		} else if c.Status >= 500 {
+			sev = domain.SeverityError
+		}
+		subject := domain.EntityRef{Kind: domain.EntityPort, Key: correlate.PortKey(domain.TCP, e.Port), Label: fmt.Sprintf("%s (port %d)", e.Name, e.Port)}
+		out = append(out, finding(RuleHTTPUnhealthy, sev, subject, domain.ConfidenceHigh,
+			fmt.Sprintf("%s is listening but its health check fails (%s)", e.Name, result),
+			"The port is open, so the process is running, but it does not answer its health URL successfully. It may have crashed internally, lost its database, or be stuck.",
+			fmt.Sprintf("Open %s, and read the service's logs (Projects tab, Logs) for the error.", c.URL),
+			ev("health url", c.URL, "config"), ev("result", result, "http"), ev("latency", fmt.Sprintf("%d ms", c.LatencyMS), "http")))
 	}
 	return out
 }

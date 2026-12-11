@@ -64,3 +64,24 @@ func TestEditRefusesInvalidResult(t *testing.T) {
 		t.Fatal("file changed despite validation failure")
 	}
 }
+
+func TestSetExpectationURL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	AddExpectation(path, Expectation{Name: "web", Port: 3000})
+	if err := SetExpectationURL(path, "web", "http://localhost:3000/health"); err != nil {
+		t.Fatal(err)
+	}
+	l, _ := Load(path)
+	if l.Config.Expectations[0].URL != "http://localhost:3000/health" {
+		t.Fatalf("url = %q", l.Config.Expectations[0].URL)
+	}
+	if err := SetExpectationURL(path, "web", "http://example.com/"); err == nil {
+		t.Error("remote URL written")
+	}
+	if err := SetExpectationURL(path, "web", ""); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := Load(path); l.Config.Expectations[0].URL != "" {
+		t.Error("url not cleared")
+	}
+}

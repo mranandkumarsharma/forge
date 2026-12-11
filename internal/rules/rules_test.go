@@ -220,3 +220,31 @@ func TestFindingIDsAreStable(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTPHealth(t *testing.T) {
+	in := world()
+	in.Expectations = []config.Expectation{{Name: "web", Port: 3000, URL: "http://localhost:3000/health"}, {Name: "gone", Port: 4000, URL: "http://localhost:4000/"}}
+	in.Collected["http"] = true
+	in.HTTPChecks = []domain.HTTPCheck{
+		{Name: "web", URL: "http://localhost:3000/health", Status: 503, LatencyMS: 12},
+		{Name: "gone", URL: "http://localhost:4000/", Error: "connection refused"},
+	}
+	fs := eval(in)
+	var got []string
+	for _, f := range fs {
+		got = append(got, f.RuleID)
+		if f.RuleID == RuleHTTPUnhealthy && (f.Severity != domain.SeverityError || !strings.Contains(f.Title, "HTTP 503")) {
+			t.Errorf("finding = %+v", f)
+		}
+	}
+	// web: listening but 503 -> unhealthy. gone: not listening -> only not-listening.
+	if strings.Join(got, " ") != RuleHTTPUnhealthy+" "+RuleNotListening && strings.Join(got, " ") != RuleNotListening+" "+RuleHTTPUnhealthy {
+		t.Fatalf("got %v", got)
+	}
+	in.HTTPChecks[0].Status = 200
+	for _, f := range eval(in) {
+		if f.RuleID == RuleHTTPUnhealthy {
+			t.Fatal("healthy URL reported")
+		}
+	}
+}

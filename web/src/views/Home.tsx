@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { postDoc } from "../api";
 import { usePoll } from "../hooks";
 import { home } from "../format";
-import type { Container, Home, ProjectCard, Suggestion } from "../types";
+import type { Container, Expectation, Home, ProjectCard, Suggestion } from "../types";
 import { useActions } from "../components/Actions";
 import { SeverityBadge } from "../components/Severity";
 import { LogsDialog } from "../components/LogsDialog";
@@ -213,16 +213,9 @@ function Project({ p, onOpenFinding, onChanged, onNote }: { p: ProjectCard; onOp
       {p.watching.length > 0 && (
         <section>
           <h4>Watching</h4>
-          <div className="row">
-            {p.watching.map((e) => (
-              <span key={e.name} className="chip">
-                {e.name} :{e.port}
-                <button className="btn small" aria-label={`Stop watching ${e.name}`} onClick={() => unwatch(e.name)}>
-                  ✕
-                </button>
-              </span>
-            ))}
-          </div>
+          {p.watching.map((e) => (
+            <WatchedRow key={e.name} e={e} onUnwatch={() => unwatch(e.name)} onChanged={onChanged} onNote={onNote} />
+          ))}
         </section>
       )}
 
@@ -263,6 +256,52 @@ function Project({ p, onOpenFinding, onChanged, onNote }: { p: ProjectCard; onOp
       )}
       {logs && <LogsDialog title={logs.title} query={logs.query} onClose={() => setLogs(null)} />}
     </article>
+  );
+}
+
+// WatchedRow shows a watched service and lets the user set a health URL,
+// which Forge then requests every check.
+function WatchedRow({ e, onUnwatch, onChanged, onNote }: { e: Expectation; onUnwatch: () => void; onChanged: () => void; onNote: (s: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [url, setUrl] = useState(e.url ?? `http://localhost:${e.port}/`);
+  const save = (value: string) =>
+    postDoc("watch", { name: e.name, url: value, set_url: true })
+      .then(() => {
+        setEditing(false);
+        onNote(value ? `Forge now checks ${value} for ${e.name}.` : `Health check removed for ${e.name}.`);
+        onChanged();
+      })
+      .catch((err: Error) => onNote(err.message));
+  return (
+    <div className="row">
+      <span className="grow">
+        {e.name} :{e.port}
+        {e.url && !editing && <span className="muted mono"> · checks {e.url}</span>}
+      </span>
+      {editing ? (
+        <>
+          <input aria-label={`Health URL for ${e.name}`} value={url} onChange={(ev) => setUrl(ev.target.value)} style={{ minWidth: 220 }} />
+          <button className="btn small primary" onClick={() => save(url.trim())}>
+            Save
+          </button>
+          <button className="btn small" onClick={() => setEditing(false)}>
+            Cancel
+          </button>
+        </>
+      ) : (
+        <button className="btn small" onClick={() => setEditing(true)}>
+          {e.url ? "Edit health URL" : "Health URL…"}
+        </button>
+      )}
+      {e.url && !editing && (
+        <button className="btn small" onClick={() => save("")}>
+          Remove check
+        </button>
+      )}
+      <button className="btn small" aria-label={`Stop watching ${e.name}`} onClick={onUnwatch}>
+        ✕
+      </button>
+    </div>
   );
 }
 

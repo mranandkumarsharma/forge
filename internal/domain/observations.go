@@ -164,3 +164,16 @@ type Docker struct {
 	Images     []Image      `json:"images"`
 	Volumes    []Volume     `json:"volumes"`
 }
+
+// HTTPCheck is the result of requesting an expectation's health URL.
+type HTTPCheck struct {
+	Name      string    `json:"name"`
+	URL       string    `json:"url"`
+	Status    int       `json:"status,omitempty"` // 0 when no response
+	LatencyMS int64     `json:"latency_ms"`
+	Error     string    `json:"error,omitempty"`
+	At        time.Time `json:"at"`
+}
+
+// Healthy reports a 2xx or 3xx response.
+func (c HTTPCheck) Healthy() bool { return c.Error == "" && c.Status >= 200 && c.Status < 400 }

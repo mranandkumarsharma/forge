@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,6 +49,9 @@ type Expectation struct {
 	Port    int    `yaml:"port"`
 	Owner   string `yaml:"owner,omitempty"`   // process name, or "docker"
 	Project string `yaml:"project,omitempty"` // project root path
+	// URL, when set, is requested every check; a 4xx/5xx response, error,
+	// or timeout is a finding. It must point to this Mac.
+	URL string `yaml:"url,omitempty"`
 }
 
 type Retention struct {
@@ -176,6 +180,11 @@ func (c *Config) normalize() error {
 		if e.Port < 1 || e.Port > 65535 {
 			errs = append(errs, fmt.Errorf("expectations[%d].port must be 1-65535, got %d", i, e.Port))
 		}
+		if e.URL != "" {
+			if err := localURL(e.URL); err != nil {
+				errs = append(errs, fmt.Errorf("expectations[%d].url: %w", i, err))
+			}
+		}
 		if e.Project != "" {
 			p, err := expand(e.Project)
 			if err != nil {
@@ -191,6 +200,22 @@ func (c *Config) normalize() error {
 		errs = append(errs, fmt.Errorf("retention.max_db_size must be at least 1MiB"))
 	}
 	return errors.Join(errs...)
+}
+
+// localURL accepts http(s) URLs on this Mac only.
+func localURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return err
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return errors.New("must be http or https")
+	}
+	switch u.Hostname() {
+	case "localhost", "127.0.0.1", "::1":
+		return nil
+	}
+	return errors.New("must point to this Mac (localhost, 127.0.0.1, or ::1)")
 }
 
 func expand(p string) (string, error) {

@@ -12,6 +12,7 @@ import (
 	"github.com/mranandkumarsharma/forge/internal/collectors/docker"
 	"github.com/mranandkumarsharma/forge/internal/collectors/filesystem"
 	"github.com/mranandkumarsharma/forge/internal/collectors/host"
+	"github.com/mranandkumarsharma/forge/internal/collectors/httpcheck"
 	"github.com/mranandkumarsharma/forge/internal/collectors/network"
 	"github.com/mranandkumarsharma/forge/internal/collectors/process"
 	"github.com/mranandkumarsharma/forge/internal/collectors/projects"
@@ -35,6 +36,7 @@ type Plan struct {
 	Dirs      []string
 	Docker    bool
 	Projects  *projects.Options
+	HTTP      []httpcheck.Target
 }
 
 // Gather runs the planned collectors concurrently and returns a snapshot.
@@ -116,6 +118,16 @@ func Gather(ctx context.Context, command string, p Plan) store.Snapshot {
 			}})
 	}
 
+	if len(p.HTTP) > 0 {
+		targets := p.HTTP
+		tasks = append(tasks, collectors.Task{Name: httpcheck.Name, Timeout: 10 * time.Second,
+			Fn: func(ctx context.Context) (int, []domain.Warning, error) {
+				cs, w, err := httpcheck.Check(ctx, targets)
+				snap.HTTPChecks = cs
+				return len(cs), w, err
+			}})
+	}
+
 	snap.Runs = collectors.NewRunner().Run(ctx, tasks)
 	if p.CPU {
 		host.HostCPUFromProcesses(snap.Host, snap.Processes)
@@ -143,8 +155,14 @@ func FullPlan(cfg config.Config, cpu bool) Plan {
 	for _, d := range cfg.MonitoredDirs {
 		dirs = append(dirs, d.Path)
 	}
+	var urls []httpcheck.Target
+	for _, e := range cfg.Expectations {
+		if e.URL != "" {
+			urls = append(urls, httpcheck.Target{Name: e.Name, URL: e.URL})
+		}
+	}
 	return Plan{Host: true, Processes: true, CPU: cpu, Ports: true, Mounts: true, Docker: true,
-		Dirs: dirs, Projects: ProjectOptions(cfg)}
+		Dirs: dirs, Projects: ProjectOptions(cfg), HTTP: urls}
 }
 
 // Options tune Analyze.
@@ -201,6 +219,7 @@ func Analyze(ctx context.Context, cfg config.Config, st *store.Store, command st
 		Host: snap.Host, Processes: snap.Processes, Listeners: snap.Listeners, Docker: snap.Docker,
 		Filesystems: snap.Filesystems, Dirs: snap.Dirs, PriorDirs: prior, Graph: g,
 		Expectations: cfg.Expectations, Monitored: cfg.MonitoredDirs, Collected: collected,
+		HTTPChecks: snap.HTTPChecks,
 	})
 	return Analysis{Snap: snap, Graph: g}, nil
 }

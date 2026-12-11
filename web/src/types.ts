@@ -273,6 +273,7 @@ export interface Expectation {
   port: number;
   owner?: string;
   project?: string;
+  url?: string;
 }
 
 export interface Suggestion {

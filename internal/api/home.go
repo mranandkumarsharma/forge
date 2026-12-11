@@ -219,7 +219,10 @@ type WatchRequest struct {
 	Port    int    `json:"port"`
 	Owner   string `json:"owner,omitempty"`
 	Project string `json:"project,omitempty"`
+	URL     string `json:"url,omitempty"`
 	Remove  bool   `json:"remove,omitempty"`
+	// SetURL updates only the health URL of an existing expectation.
+	SetURL bool `json:"set_url,omitempty"`
 }
 
 // watch edits the config file's expectations and reloads it. This changes
@@ -235,14 +238,17 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var err error
-	if req.Remove {
+	switch {
+	case req.SetURL:
+		err = config.SetExpectationURL(s.ConfigPath, req.Name, req.URL)
+	case req.Remove:
 		err = config.RemoveExpectation(s.ConfigPath, req.Name)
-	} else {
+	default:
 		if strings.TrimSpace(req.Name) == "" {
 			writeError(w, http.StatusBadRequest, "name is required")
 			return
 		}
-		err = config.AddExpectation(s.ConfigPath, config.Expectation{Name: req.Name, Port: req.Port, Owner: req.Owner, Project: req.Project})
+		err = config.AddExpectation(s.ConfigPath, config.Expectation{Name: req.Name, Port: req.Port, Owner: req.Owner, Project: req.Project, URL: req.URL})
 	}
 	if err != nil {
 		writeError(w, http.StatusConflict, err.Error())
