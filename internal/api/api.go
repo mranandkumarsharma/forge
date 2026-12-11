@@ -117,6 +117,7 @@ func (s *Server) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/v1/findings/{id}", s.finding)
 	mux.HandleFunc("GET /api/v1/history", s.history)
+	mux.HandleFunc("GET /api/v1/series", s.series)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no such endpoint")
 	})
@@ -244,6 +245,26 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeDoc(w, "history", h)
+}
+
+// series serves one metric over a window, at most 300 points.
+func (s *Server) series(w http.ResponseWriter, r *http.Request) {
+	since := 24 * time.Hour
+	if v := r.URL.Query().Get("since"); v != "" {
+		d, err := ParseSince(v)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		since = d
+	}
+	now := time.Now()
+	sr, err := s.Store.Series(r.Context(), r.URL.Query().Get("metric"), now.Add(-since), now, 300)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeDoc(w, "series", sr)
 }
 
 // ParseSince accepts Go durations plus a day suffix: 90m, 24h, 7d.

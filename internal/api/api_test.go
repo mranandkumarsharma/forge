@@ -166,6 +166,13 @@ func TestFindingAndHistoryFromStore(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(body, `"snapshots"`) {
 		t.Fatalf("history: %d %s", resp.StatusCode, body)
 	}
+	resp, body = do(t, "GET", base+"/api/v1/series?metric=findings&since=1h", auth)
+	if resp.StatusCode != 200 || !strings.Contains(body, `"points"`) {
+		t.Fatalf("series: %d %s", resp.StatusCode, body)
+	}
+	if resp, _ := do(t, "GET", base+"/api/v1/series?metric=nope", auth); resp.StatusCode != 400 {
+		t.Errorf("unknown metric: %d", resp.StatusCode)
+	}
 	if resp, _ := do(t, "GET", base+"/api/v1/history?since=later", auth); resp.StatusCode != 400 {
 		t.Errorf("bad since: %d", resp.StatusCode)
 	}
