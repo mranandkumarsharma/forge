@@ -4,7 +4,7 @@ Local, read-only observability for your macOS developer environment: what is
 running, which project owns it, what is using your resources, and why a local
 service is unhealthy.
 
-Status: week 5 (dashboards). JSON format: `docs/json-contract.md`. See `product_definition.md`, `architecture.md`,
+Status: MVP complete (weeks 1–6). Docs: `docs/json-contract.md`, `docs/performance.md`, `docs/limitations.md`, `docs/platform-notes.md`. See `product_definition.md`, `architecture.md`,
 and `docs/platform-notes.md`.
 
 ## Build
@@ -47,6 +47,9 @@ Exit codes: `0` success, `1` failure, `2` usage error, `3` `forge health` found 
 make check           # gofmt, go vet, go test -race, web typecheck + lint + tests
 make smoke           # end-to-end: runs the real binary from a shell;
                      # includes Docker checks when the docker CLI reaches an engine
+make failure         # SIGKILL mid-save, concurrent commands, Docker absent, corrupt files
+make demo            # the six product demo scenarios with disposable fixtures
+make bench           # Go benchmarks and CLI latency/memory (see docs/performance.md)
 ```
 
 Frontend development: run `./forge dashboard --port 7777 --no-open`, then `cd web && npm run dev`

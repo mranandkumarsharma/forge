@@ -1,5 +1,5 @@
 # Forge build. `make` builds the web dashboard and embeds it in the binary.
-.PHONY: all web forge test check smoke clean
+.PHONY: all web forge test check smoke failure demo bench clean
 
 all: web forge
 
@@ -19,6 +19,16 @@ check: test
 
 smoke:
 	./scripts/smoke.sh
+
+failure:
+	./scripts/failure.sh
+
+demo:
+	./scripts/demo.sh
+
+bench:
+	go test -run '^$$' -bench . -benchtime 20x ./internal/correlate/ ./internal/collectors/network/ ./internal/collectors/projects/ ./internal/store/
+	./scripts/bench-cli.sh 10
 
 clean:
 	rm -f forge

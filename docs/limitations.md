@@ -1,0 +1,39 @@
+# Known Limitations
+
+What Forge cannot see, cannot be sure of, or has not been tested on. Each item
+says how Forge reports it, so a limitation never looks like a clean result.
+
+## Visibility without root
+
+| Limitation | How Forge reports it |
+|---|---|
+| Working directory of processes owned by other users (root, system accounts) is not visible. | `cwd` is `null` / `?`; a `processes` warning gives the count. |
+| CPU and memory for other users' processes come from `/bin/ps` at 10 ms CPU-time resolution, coarser than the user's own processes. | Values are shown; precision is documented here. |
+| The kernel socket table is restricted to Forge's own sockets when Forge is launched by an unsigned program (`go run`, `go test`, a Go-built wrapper). | Falls back to `lsof` (current user's sockets only); `ports` warning; `forge doctor` shows `[warn] sockets`. |
+| Owner names for regular accounts other than the current user show as numeric UIDs (no cgo, so no Directory Services lookup). | UID shown. |
+
+## Correctness boundaries
+
+- **Socket table layout is private.** The `pcblist_n` structs are not in the public macOS SDK. Forge checks every record's size and falls back to `lsof` with a warning on any mismatch, so a future macOS layout change degrades visibility but cannot produce wrong owners.
+- **Process-to-project links by working directory are medium confidence.** IDE-launched processes, `npm run`, and `go run` temporary binaries often run from elsewhere; those stay unlinked rather than guessed. Links through a parent process are low confidence.
+- **A listener's PID is not paired with a start time by the kernel.** If a process exits and its PID is reused between reading the process table and the socket table (milliseconds apart), the owner name could be wrong for that one sample.
+- **Host CPU is the sum of process CPU divided by core count.** It excludes the kernel and processes that exit mid-sample, so it slightly understates load. (The kernel's host tick counters update about once per second and read zero over short samples.)
+- **Available memory is the kernel's `memorystatus_level`**, a percentage, not a page count.
+- **A crashed container's exit code is read from Docker's status text** (`Exited (N) …`), to avoid one API call per stopped container.
+- **Image sizes include shared layers** (their sum overstates disk use); **volume sizes are not measured**.
+- **Directory sizes are allocated blocks**, with hard links counted once and other filesystems not entered. A walk that hits its time or entry limit, or meets unreadable entries, is reported as a lower bound and never used for growth findings.
+- **History is only as dense as snapshots.** Snapshots are saved by each CLI command and at most every 5 minutes while a dashboard or `forge top` is open. `forge history` reports the largest gap; charts break their lines across gaps.
+- **Finding IDs are stable per rule and subject.** A problem that moves to another port or container is a new finding.
+
+## Not tested
+
+- **Docker Desktop.** Forwarder process names (`com.docker.backend`, `vpnkit-bridge`) come from documentation. Colima 0.10.3 with Docker 29.5.2 is tested.
+- **Intel Macs and macOS versions other than 27.2.** The mach timebase conversion handles Intel, but has only run on Apple silicon.
+- **Developer ID signed builds.** Whether a signed and notarized Forge launched by another program still sees the full socket table is unknown.
+- **`tcp://` and `ssh://` Docker endpoints** are reported as unsupported.
+- **The web dashboard** was checked in Chrome only (screenshots of Overview, Findings, and History in light and dark mode; other tabs by component tests).
+
+## By design
+
+- Forge never kills processes, stops containers, deletes files, or switches the Docker context. It prints the next diagnostic step instead.
+- Without `expectations` in the config file, Forge does not guess which services should be running, so `forge health` checks only containers, disk, memory, and monitored directories.
