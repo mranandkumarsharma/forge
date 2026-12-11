@@ -40,16 +40,23 @@ check_db || fail "database damaged after SIGKILL"
 "$F" doctor | grep -q "integrity ok" || fail "doctor does not report integrity ok"
 
 echo "2. six commands at once on one database"
-pids=""
+# Expected exits: health returns 3 when it has findings; docker returns 1
+# when no engine is reachable (as on CI runners), which it reports cleanly.
+if docker version >/dev/null 2>&1; then docker_ok=0; else docker_ok=1; fi
 for cmd in inspect ports health projects disk docker; do
-    "$F" "$cmd" --json > "$WORK/$cmd.json" 2> "$WORK/$cmd.err" &
-    pids="$pids $!"
+    ( set +e; "$F" "$cmd" --json > "$WORK/$cmd.json" 2> "$WORK/$cmd.err"; echo $? > "$WORK/$cmd.code" ) &
 done
-bad=0
-for p in $pids; do
-    wait "$p" || { s=$?; [ "$s" -eq 3 ] || bad=$((bad + 1)); } # health exits 3 on findings
+wait
+bad=""
+for cmd in inspect ports health projects disk docker; do
+    code=$(cat "$WORK/$cmd.code")
+    case "$cmd:$code" in
+        *:0 | health:3) ;;
+        docker:1) [ "$docker_ok" -eq 1 ] || bad="$bad $cmd(exit 1)" ;;
+        *) bad="$bad $cmd(exit $code)" ;;
+    esac
 done
-[ "$bad" -eq 0 ] || fail "$bad concurrent commands failed"
+[ -z "$bad" ] || { for c in $bad; do n=${c%%(*}; echo "--- $n stderr:"; cat "$WORK/$n.err"; done; fail "concurrent commands failed:$bad"; }
 grep -l "snapshot not saved\|locked" "$WORK"/*.err && fail "a concurrent save failed"
 check_db || fail "database damaged after concurrent writes"
 
