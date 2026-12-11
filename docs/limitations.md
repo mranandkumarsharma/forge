@@ -32,7 +32,19 @@ says how Forge reports it, so a limitation never looks like a clean result.
 - **Start commands come only from the project's files** (`package.json` dev/start/serve, compose files, `Procfile`). Forge never runs a command typed into the UI. Started processes run detached in their own session and keep running after the dashboard closes.
 - **Health URLs must point to this Mac.** Forge does not follow redirects to other hosts and does not keep response bodies.
 
+## Project environments
+
+- **`forge check` cannot tell whether migrations are pending** or whether your code works. It checks tool versions, packages, variable names, Docker, and ports.
+- **Installed packages are compared with the lockfile for npm only.** For pnpm, Yarn, and Bun, Forge checks only that packages are installed.
+- **Variable values are never reported or stored**, so `forge diff` can say that `.env` was edited, not what changed in it.
+- **"Last working" means every service started and answered**, not that the application behaved correctly. Use `forge mark` after you have checked it yourself.
+- **A service without a port** is only seen as running when Forge started it.
+- **A service that detaches from its process group** is found again by its port; without one, `forge down` cannot stop it.
+- **The web dashboard has no up/down buttons yet.** Use the CLI, or `u` and `d` in `forge top`.
+
 ## Not tested
+
+- **Compose services in `forge.yaml`** are covered by tests with a fake engine only. `docker compose up --wait` has not been run by Forge against a real one.
 
 - **Docker Desktop.** Forwarder process names (`com.docker.backend`, `vpnkit-bridge`) come from documentation. Colima 0.10.3 with Docker 29.5.2 is tested.
 - **Intel Macs and macOS versions other than 27.2.** The mach timebase conversion handles Intel, but has only run on Apple silicon.

@@ -34,6 +34,10 @@ The CLI and the API build `data` with the same functions (`internal/report`), so
 | `health` | `report.Health` | findings sorted by severity |
 | `explain` | `store.StoredFinding` | API: `/api/v1/findings/{id}` (full or short ID) |
 | `history` | `store.History` | `largest_gap_ns` says how sparse the window is |
+| `status` (CLI) | `app.StatusReport` | services of the project's `forge.yaml`; unrelated to the API's `status` |
+| `check` | `projcheck.Report` | `level` is `ok`, `warn`, `fail`, or `info` (undecided) |
+| `diff` | `app.DiffReport` | `not_compared` lists what was not observed both times |
+| `diff-list` | `[]store.ProjectState` | `forge diff --list --json` |
 | `doctor` | `app.DoctorReport` | CLI only: it may create the default config file |
 | `status` (API only) | `api.Status` | |
 

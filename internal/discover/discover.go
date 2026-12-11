@@ -94,6 +94,26 @@ func compose(root, file string) []Suggestion {
 	return out
 }
 
+// ComposeServices lists the services in root's Compose file, sorted.
+func ComposeServices(root string) []string {
+	b, ok := read(filepath.Join(root, ComposeFile(root)))
+	if !ok {
+		return nil
+	}
+	var doc struct {
+		Services map[string]yaml.Node `yaml:"services"`
+	}
+	if yaml.Unmarshal(b, &doc) != nil {
+		return nil
+	}
+	var out []string
+	for n := range doc.Services {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
+
 func publishedPort(p any) int {
 	switch v := p.(type) {
 	case string:

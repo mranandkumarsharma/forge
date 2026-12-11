@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Runnable is a way to start a project, taken from its own files. Forge
@@ -16,14 +17,35 @@ type Runnable struct {
 	ID      string   `json:"id"`
 	Project string   `json:"project"`
 	Name    string   `json:"name"`    // e.g. "dev", "compose", "web"
-	Kind    string   `json:"kind"`    // process | compose
+	Kind    string   `json:"kind"`    // process | compose | task
 	Argv    []string `json:"argv"`    // exact command
 	Display string   `json:"display"` // e.g. "pnpm run dev"
 	Source  string   `json:"source"`
+
+	Dir     string        `json:"dir,omitempty"` // working directory; empty means Project
+	Timeout time.Duration `json:"-"`             // limit for compose and task commands
+	Settle  time.Duration `json:"-"`             // how long it must survive to count as started; 0 uses the runner's
 }
 
-// packageManager picks the tool the project's lockfile belongs to.
-func packageManager(root string) string {
+// Kinds of Runnable. A process keeps running; the others run to completion.
+const (
+	KindProcess = "process"
+	KindCompose = "compose"
+	KindTask    = "task"
+)
+
+// ComposeFile returns the name of dir's Compose file, or "".
+func ComposeFile(dir string) string {
+	for _, f := range []string{"compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"} {
+		if _, ok := read(filepath.Join(dir, f)); ok {
+			return f
+		}
+	}
+	return ""
+}
+
+// PackageManager picks the tool the project's lockfile belongs to.
+func PackageManager(root string) string {
 	for _, c := range []struct{ file, tool string }{
 		{"pnpm-lock.yaml", "pnpm"}, {"yarn.lock", "yarn"}, {"bun.lockb", "bun"}, {"bun.lock", "bun"},
 	} {
@@ -49,7 +71,7 @@ func Runnables(root string) []Runnable {
 			Scripts map[string]string `json:"scripts"`
 		}
 		if json.Unmarshal(b, &pkg) == nil {
-			pm := packageManager(root)
+			pm := PackageManager(root)
 			for _, script := range []string{"dev", "start", "serve"} {
 				if _, ok := pkg.Scripts[script]; ok {
 					add(Runnable{Name: script, Kind: "process", Argv: []string{pm, "run", script}, Source: "package.json"})
@@ -58,11 +80,8 @@ func Runnables(root string) []Runnable {
 			}
 		}
 	}
-	for _, f := range []string{"compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"} {
-		if _, ok := read(filepath.Join(root, f)); ok {
-			add(Runnable{Name: "compose", Kind: "compose", Argv: []string{"docker", "compose", "-f", f, "up", "-d"}, Source: f})
-			break
-		}
+	if f := ComposeFile(root); f != "" {
+		add(Runnable{Name: "compose", Kind: KindCompose, Argv: []string{"docker", "compose", "-f", f, "up", "-d"}, Source: f})
 	}
 	if b, ok := read(filepath.Join(root, "Procfile")); ok {
 		sc := bufio.NewScanner(strings.NewReader(string(b)))

@@ -44,6 +44,20 @@ make && ./forge dashboard
 Every change shows a preview of exactly what will happen and needs a click on **Confirm**. Forge
 re-checks each target just before acting and refuses other users' processes and session-critical ones.
 
+### Project environments
+
+```bash
+cd ~/code/shop
+forge check          # what stops this project from running here?
+forge init --write   # draft forge.yaml from the project's files, then edit it
+forge up             # start everything in order, waiting until each service is ready
+forge status         # what runs, what does not, what is on the wrong port
+forge diff           # what changed since it last worked?
+forge down
+```
+
+See [docs/environments.md](docs/environments.md) for the `forge.yaml` format.
+
 ### Menu bar
 
 ```bash
@@ -76,12 +90,18 @@ make install                  # builds and installs ~/bin/forge (safe for a runn
 | `forge projects [--active] [--json]` | done (shows linked processes, ports, containers) |
 | `forge health [--json]` | done |
 | `forge explain <id> [--json]` | done (accepts the short ID after the colon) |
+| `forge check [--fix] [--json]` | done (tool versions, packages, env names, Docker, ports; `--fix` after a preview) |
+| `forge init [--write]` | done |
+| `forge up [service...] [--free-ports] [--dry-run] [--yes]` | done (Compose services not yet tested against a real engine) |
+| `forge down [service...] [--dry-run] [--yes]` | done |
+| `forge status [--json]` | done (exit 3 unless everything is running) |
+| `forge mark [--note TEXT]`, `forge diff [--list] [--state ID] [--json]` | done |
 | `forge history [--since 24h\|7d] [--json]` | done |
-| `forge top [--interval 2s] [--read-only]` | done (tab/1-6 switch, / filter, s sort; actions: x stop, X force stop, x free port, R/S restart/start container, S start project, e/f/t open project; y confirms; L logs of started processes and containers, also with --read-only) |
+| `forge top [--interval 2s] [--read-only]` | done (tab/1-6 switch, / filter, s sort; actions: x stop, X force stop, x free port, R/S restart/start container, S start project, u/d forge.yaml up/down, e/f/t open project; y confirms; L logs of started processes and containers, also with --read-only) |
 | `forge dashboard [--port N] [--no-open]` | done (projects home, actions with confirmation, cleanup, activity, history charts) |
 | `forge agent install\|uninstall\|status\|test` | done (background notifications) |
 
-Exit codes: `0` success, `1` failure, `2` usage error, `3` `forge health` found warnings or errors.
+Exit codes: `0` success, `1` failure, `2` usage error, `3` `forge health` or `forge check` found problems, or `forge status` found something not running.
 
 ## Development
 

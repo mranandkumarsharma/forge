@@ -22,7 +22,9 @@ Forge is not a general-purpose AI agent, autonomous system optimizer, or cleanup
 ## 2. Non-Negotiable Rules
 
 1. Never mutate the user's machine during discovery. Collectors, correlation, rules, and reports stay read-only.
-2. Change the machine only through `internal/actions`, and only after the user confirms a preview. Every action: shows exactly what it will do (process name, PID, start time, project; container ID; files and sizes), re-checks identity immediately before acting (PID + start time, container ID, file still present), and writes an audit record. Nothing runs automatically or in bulk without that confirmation. Deleted files go to the Trash.
+2. Change the machine only through `internal/actions`, and only after the user confirms a preview. Every action: shows exactly what it will do (process name, PID, start time, project; container ID; files and sizes), re-checks identity immediately before acting (PID + start time, container ID, file still present), and writes an audit record. Nothing runs automatically or in bulk without that confirmation. Deleted files go to the Trash. A `--yes` flag typed by the user counts as confirmation; the plan is still printed. `forge init --write` and `forge mark` only create Forge's own files and records.
+   - `forge.yaml` comes from the repository, so treat it as untrusted: show every command exactly as it will run and reject text that could display differently from what it does.
+   - A process is only stopped as part of a project on medium or high confidence, or when it is in a process group Forge started. Being started from a shell in the project is not enough.
 3. Never collect secrets, environment variable values, credentials, or private keys.
 4. Do not assume Linux interfaces such as `/proc` exist.
 5. Do not require root for normal operation.
@@ -58,6 +60,10 @@ internal/collectors/docker/
 internal/collectors/filesystem/
 internal/collectors/projects/
 internal/correlate/
+internal/toolchain/
+internal/devenv/
+internal/projcheck/
+internal/baseline/
 internal/rules/
 internal/store/
 internal/query/

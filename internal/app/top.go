@@ -58,8 +58,8 @@ func runTop(ctx context.Context, env *Env, args []string) int {
 	// Logs only read; they stay available with --read-only.
 	opts := tui.Options{Logs: run, ContainerLogs: ctl.ContainerLogs}
 	if !*readOnly {
-		opts.Actor = &actions.Planner{Engine: actions.NewEngine(s.store), OS: actions.SystemOS{}, Docker: ctl, ExitWait: 3 * time.Second,
-			Runnables: discover.Runnables, Starter: run}
+		opts.Actor = &actions.Planner{Engine: actions.NewEngine(s.store), OS: actions.SystemOS{}, Docker: ctl, ExitWait: 5 * time.Second,
+			Runnables: discover.Runnables, Starter: run, Env: newEnvironments(s.store, run)}
 		opts.Open, opts.Editor, opts.Term = launch.Open, s.cfg.Editor, s.cfg.Terminal
 		opts.Runnables = discover.Runnables
 	}

@@ -32,6 +32,9 @@ type Started struct {
 	Display    string    `json:"display"`
 	Log        string    `json:"log"`
 	StartedAt  time.Time `json:"started_at"`
+	// StartMS is the process's kernel start time. PIDs are reused; a record
+	// without it cannot be trusted to identify a running process.
+	StartMS int64 `json:"start_ms,omitempty"`
 }
 
 // Runner starts commands and records them in a registry file.
@@ -40,6 +43,8 @@ type Runner struct {
 	Registry string // JSON file of started processes
 	// Settle is how long a started process must survive to count as started.
 	Settle time.Duration
+	// ProcessStart returns a running process's start time in milliseconds.
+	ProcessStart func(pid int) (int64, error)
 
 	mu sync.Mutex
 }
@@ -48,7 +53,9 @@ type Runner struct {
 // agent may run with a minimal environment.
 var extraPath = []string{"/opt/homebrew/bin", "/usr/local/bin", "$HOME/.bun/bin", "$HOME/.volta/bin", "$HOME/.local/bin", "$HOME/go/bin"}
 
-func env() []string {
+// Environ is the environment started commands get: Forge's own, with common
+// tool locations added to PATH.
+func Environ() []string {
 	path := os.Getenv("PATH")
 	for _, d := range extraPath {
 		d = os.ExpandEnv(d)
@@ -73,7 +80,7 @@ func LookPath(name string) (string, error) {
 		}
 		return name, nil
 	}
-	for _, kv := range env() {
+	for _, kv := range Environ() {
 		if p, ok := strings.CutPrefix(kv, "PATH="); ok {
 			for _, dir := range filepath.SplitList(p) {
 				full := filepath.Join(dir, name)
@@ -84,6 +91,20 @@ func LookPath(name string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("%s not found in PATH", name)
+}
+
+// Succeeds runs a quick, read-only tool command and reports whether it
+// exited successfully. Never use it for project commands.
+func Succeeds(ctx context.Context, argv ...string) bool {
+	bin, err := LookPath(argv[0])
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, argv[1:]...)
+	cmd.Env = Environ()
+	return cmd.Run() == nil
 }
 
 // LogPath is where a runnable's output goes.
@@ -111,46 +132,86 @@ func (r *Runner) Start(ctx context.Context, rn discover.Runnable) (Started, erro
 		return Started{}, err
 	}
 	defer logf.Close()
-	fmt.Fprintf(logf, "\n===== forge started %q in %s at %s =====\n", rn.Display, rn.Project, time.Now().Format(time.RFC3339))
+	fmt.Fprintf(logf, "\n"+startMark+" %q in %s at %s =====\n", rn.Display, rn.Project, time.Now().Format(time.RFC3339))
 
-	if rn.Kind == "compose" {
-		cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-		defer cancel()
-		cmd := exec.CommandContext(cctx, bin, rn.Argv[1:]...)
-		cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = rn.Project, env(), logf, logf
-		if err := cmd.Run(); err != nil {
-			return Started{}, fmt.Errorf("%s failed: %v\n%s", rn.Display, err, Tail(logPath, 2000))
+	if rn.Kind != discover.KindProcess {
+		if err := runToEnd(ctx, rn, bin, logf); err != nil {
+			return Started{}, fmt.Errorf("%s failed: %v. Last output:\n%s", rn.Display, err, LastOutput(logPath))
 		}
 		return Started{Project: rn.Project, RunnableID: rn.ID, Name: rn.Name, Display: rn.Display, Log: logPath, StartedAt: time.Now()}, nil
 	}
 
 	cmd := exec.Command(bin, rn.Argv[1:]...)
-	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = rn.Project, env(), logf, logf
+	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = workDir(rn), Environ(), logf, logf
 	cmd.Stdin = nil
 	// New session: the process outlives Forge and is not tied to a terminal.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return Started{}, err
 	}
+	var startMS int64
+	if r.ProcessStart != nil {
+		startMS, _ = r.ProcessStart(cmd.Process.Pid) // 0: unknown, and treated so
+	}
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }() // reap it whenever it exits
 
-	settle := r.Settle
+	settle := rn.Settle
+	if settle == 0 {
+		settle = r.Settle
+	}
 	if settle == 0 {
 		settle = 2 * time.Second
 	}
 	select {
 	case err := <-exited:
-		return Started{}, fmt.Errorf("%s exited right away (%v). Last output:\n%s", rn.Display, err, Tail(logPath, 2000))
+		return Started{}, fmt.Errorf("%s exited right away (%v). Last output:\n%s", rn.Display, err, LastOutput(logPath))
 	case <-time.After(settle):
 	}
-	st := Started{PID: cmd.Process.Pid, Project: rn.Project, RunnableID: rn.ID, Name: rn.Name, Display: rn.Display, Log: logPath, StartedAt: time.Now()}
+	st := Started{PID: cmd.Process.Pid, Project: rn.Project, RunnableID: rn.ID, Name: rn.Name, Display: rn.Display, Log: logPath, StartedAt: time.Now(), StartMS: startMS}
 	return st, r.record(st)
+}
+
+func workDir(rn discover.Runnable) string {
+	if rn.Dir != "" {
+		return rn.Dir
+	}
+	return rn.Project
+}
+
+// runToEnd runs a command that is expected to finish, such as a migration
+// or `docker compose up -d`. Cancelling ctx stops its whole process group.
+func runToEnd(ctx context.Context, rn discover.Runnable, bin string, log *os.File) error {
+	timeout := rn.Timeout
+	if timeout == 0 {
+		timeout = 3 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, rn.Argv[1:]...)
+	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = workDir(rn), Environ(), log, log
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	cmd.WaitDelay = 5 * time.Second
+	err := cmd.Run()
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("still running after %v, so it was stopped", timeout)
+	}
+	return err
 }
 
 func (r *Runner) record(st Started) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// forge up, forge top, and the dashboard share this file.
+	lock, err := os.OpenFile(r.Registry+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close() // closing releases the lock
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
 	all, _ := r.load()
 	all = append(all, st)
 	if len(all) > 200 {
@@ -206,6 +267,22 @@ func (r *Runner) ForRunnable(id string) (Started, bool) {
 		}
 	}
 	return Started{}, false
+}
+
+// startMark begins the line written to a log before each start.
+const startMark = "===== forge started "
+
+// LastOutput returns the end of the output of the most recent start in a
+// log file, without the header line.
+func LastOutput(path string) string {
+	text := Tail(path, 2000)
+	if i := strings.LastIndex(text, startMark); i >= 0 {
+		_, text, _ = strings.Cut(text[i:], "\n")
+	}
+	if text = strings.TrimSpace(text); text == "" {
+		return "(none)"
+	}
+	return text
 }
 
 var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07`)

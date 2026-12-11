@@ -96,9 +96,13 @@ func (m Model) preview(req actions.Request) (Model, tea.Cmd) {
 
 func (m Model) execute() (Model, tea.Cmd) {
 	actor, id := m.opts.Actor, m.modal.plan.ID
+	limit := time.Minute
+	if m.modal.plan.Kind == actions.EnvUp {
+		limit = 30 * time.Minute // each service has its own, shorter limit
+	}
 	m.modal.kind = modalRunning
 	return m, func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), limit)
 		defer cancel()
 		r, err := actor.Execute(ctx, id)
 		return executedMsg{r, err}
@@ -151,6 +155,10 @@ func (m Model) actionKey(key string) (Model, tea.Cmd, bool) {
 		root := rows[min(m.cursor[m.tab], len(rows)-1)].Root
 		if key == "x" {
 			mm, cmd := m.preview(actions.Request{Kind: actions.ProjectStop, Project: root})
+			return mm, cmd, true
+		}
+		if kind, ok := map[string]actions.Kind{"u": actions.EnvUp, "d": actions.EnvDown}[key]; ok {
+			mm, cmd := m.preview(actions.Request{Kind: kind, Project: root})
 			return mm, cmd, true
 		}
 		if key == "S" && m.opts.Runnables != nil {
@@ -257,7 +265,7 @@ func (m Model) actionHelp() string {
 	case tabContainers:
 		return " · x stop · R restart · S start"
 	case tabProjects:
-		h := " · x stop"
+		h := " · u up · d down · x stop"
 		if m.opts.Runnables != nil {
 			h += " · S start"
 		}

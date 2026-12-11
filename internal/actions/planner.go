@@ -49,6 +49,8 @@ type Planner struct {
 	// Both nil disables starting.
 	Runnables func(root string) []discover.Runnable
 	Starter   Starter
+	// Env enables env.up and env.down; nil disables them.
+	Env *Environments
 }
 
 // Starter runs a start command; *runner.Runner implements it.
@@ -116,6 +118,12 @@ func (p *Planner) Preview(ctx context.Context, req Request, res live.Result) (Pl
 	case ProjectStart:
 		return p.previewStart(req, res)
 
+	case EnvUp:
+		return p.previewUp(ctx, req, res)
+
+	case EnvDown:
+		return p.previewDown(ctx, req, res)
+
 	case Cleanup:
 		if p.Cleanup == nil {
 			return Plan{}, fmt.Errorf("%w: cleanup is not available", ErrRefused)
@@ -138,8 +146,17 @@ func (p *Planner) Preview(ctx context.Context, req Request, res live.Result) (Pl
 }
 
 func (p *Planner) previewPort(port int, res live.Result) (Plan, error) {
+	steps, warns, err := p.portSteps(port, res)
+	if err != nil {
+		return Plan{}, err
+	}
+	return p.register(PortFree, fmt.Sprintf("Free port %d", port), steps, warns)
+}
+
+// portSteps stops everything listening on a TCP port.
+func (p *Planner) portSteps(port int, res live.Result) ([]step, []string, error) {
 	if port < 1 || port > 65535 {
-		return Plan{}, fmt.Errorf("%w: invalid port %d", ErrRefused, port)
+		return nil, nil, fmt.Errorf("%w: invalid port %d", ErrRefused, port)
 	}
 	procs := processIndex(res.Snap.Processes)
 	var steps []step
@@ -157,7 +174,7 @@ func (p *Planner) previewPort(port int, res live.Result) (Plan, error) {
 			continue
 		}
 		if l.PID == nil {
-			return Plan{}, fmt.Errorf("%w: the owner of port %d is not visible to Forge", ErrRefused, port)
+			return nil, nil, fmt.Errorf("%w: the owner of port %d is not visible to Forge", ErrRefused, port)
 		}
 		proc, ok := procs[*l.PID]
 		if !ok || seenPID[proc.PID] {
@@ -166,17 +183,17 @@ func (p *Planner) previewPort(port int, res live.Result) (Plan, error) {
 		seenPID[proc.PID] = true
 		st, err := p.processStep(proc, syscall.SIGTERM, "Stop", projectOf(res.Graph, proc))
 		if err != nil {
-			return Plan{}, err
+			return nil, nil, err
 		}
 		steps = append(steps, st)
 	}
 	if len(steps) == 0 {
-		return Plan{}, fmt.Errorf("%w: nothing is listening on TCP port %d", ErrRefused, port)
+		return nil, nil, fmt.Errorf("%w: nothing is listening on TCP port %d", ErrRefused, port)
 	}
 	if len(steps) > 1 {
 		warns = append(warns, fmt.Sprintf("Port %d has %d owners; all will be stopped.", port, len(steps)))
 	}
-	return p.register(PortFree, fmt.Sprintf("Free port %d", port), steps, warns)
+	return steps, warns, nil
 }
 
 // previewStart runs one of the project's own start commands. The command

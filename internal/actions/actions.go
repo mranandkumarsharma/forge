@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,10 +31,13 @@ const (
 	ContainerStop    Kind = "container.stop"
 	ContainerStart   Kind = "container.start"
 	ContainerRestart Kind = "container.restart"
-	PortFree         Kind = "port.free"     // stop whatever owns the port
-	ProjectStop      Kind = "project.stop"  // stop a project's processes and containers
-	Cleanup          Kind = "cleanup"       // remove selected cleanup candidates
-	ProjectStart     Kind = "project.start" // run a start command found in the project
+	PortFree         Kind = "port.free"      // stop whatever owns the port
+	ProjectStop      Kind = "project.stop"   // stop a project's processes and containers
+	Cleanup          Kind = "cleanup"        // remove selected cleanup candidates
+	ProjectStart     Kind = "project.start"  // run a start command found in the project
+	EnvUp            Kind = "env.up"         // start a project's forge.yaml services
+	EnvDown          Kind = "env.down"       // stop them
+	ProjectRepair    Kind = "project.repair" // fixes offered by forge check
 )
 
 // Request asks for a preview. Only the fields relevant to Kind are used.
@@ -46,6 +50,8 @@ type Request struct {
 	Project     string   `json:"project,omitempty"`
 	Candidates  []string `json:"candidates,omitempty"` // cleanup candidate IDs
 	Runnable    string   `json:"runnable,omitempty"`   // start command ID (from discover.Runnables)
+	Services    []string `json:"services,omitempty"`   // env.up, env.down: limit to these
+	FreePorts   bool     `json:"free_ports,omitempty"` // env.up: stop whatever holds a needed port
 }
 
 // Plan is a previewed action awaiting confirmation.
@@ -96,7 +102,10 @@ const PlanTTL = 2 * time.Minute
 // Engine holds pending plans and records executed ones.
 type Engine struct {
 	Store *store.Store // audit log; nil disables recording (tests)
-	now   func() time.Time
+	// Progress, if set, is called before each step runs (done is nil) and
+	// again with its result.
+	Progress func(describe string, done *StepResult)
+	now      func() time.Time
 
 	mu    sync.Mutex
 	plans map[string]*Plan
@@ -151,6 +160,9 @@ func (e *Engine) Execute(ctx context.Context, planID string) (Result, error) {
 	res := Result{PlanID: p.ID, Title: p.Title, OK: true}
 	for _, s := range p.steps {
 		sr := StepResult{Description: s.describe}
+		if e.Progress != nil {
+			e.Progress(s.describe, nil)
+		}
 		if err := s.verify(ctx); err != nil {
 			sr.Detail = "skipped: " + err.Error()
 		} else if detail, err := s.run(ctx); err != nil {
@@ -160,12 +172,18 @@ func (e *Engine) Execute(ctx context.Context, planID string) (Result, error) {
 		}
 		res.OK = res.OK && sr.OK
 		res.Steps = append(res.Steps, sr)
+		if e.Progress != nil {
+			e.Progress(s.describe, &sr)
+		}
 	}
 
 	if e.Store != nil {
 		rec := store.ActionRecord{PlanID: p.ID, Kind: string(p.Kind), Title: p.Title, ExecutedAt: e.now(), OK: res.OK}
 		for _, sr := range res.Steps {
-			rec.Steps = append(rec.Steps, store.ActionStepLine{Description: sr.Description, OK: sr.OK, Detail: sr.Detail})
+			// First line only: the rest can be program output, which may hold
+			// secrets and is never stored.
+			detail, _, _ := strings.Cut(sr.Detail, "\n")
+			rec.Steps = append(rec.Steps, store.ActionStepLine{Description: sr.Description, OK: sr.OK, Detail: detail})
 		}
 		// The change already happened; an audit failure is reported, not hidden.
 		if _, err := e.Store.RecordAction(context.WithoutCancel(ctx), rec); err != nil {

@@ -139,3 +139,16 @@ func TestContainerLogs(t *testing.T) {
 	}
 	mustContain(t, m.render(), "Logs: container api", "docker logs", "listening on :80")
 }
+
+func TestEnvironmentKeys(t *testing.T) {
+	a := &fakeActor{}
+	m := withOpts(t, Options{Actor: a})
+	press(m, keys("5 u")...)
+	press(m, keys("5 d")...)
+	if len(a.previews) != 2 || a.previews[0].Kind != actions.EnvUp || a.previews[1].Kind != actions.EnvDown || a.previews[0].Project != "/u/code/web" {
+		t.Fatalf("previews = %+v", a.previews)
+	}
+	if len(a.executed) != 0 {
+		t.Fatal("executed before confirmation")
+	}
+}

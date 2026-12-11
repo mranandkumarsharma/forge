@@ -57,7 +57,7 @@ func runDashboard(ctx context.Context, env *Env, args []string) int {
 	}
 	run := newRunner(paths0)
 	planner := &actions.Planner{Engine: actions.NewEngine(s.store), OS: actions.SystemOS{}, Docker: ctl, Cleanup: scanner.Items, ExitWait: 3 * time.Second,
-		Runnables: discover.Runnables, Starter: run}
+		Runnables: discover.Runnables, Starter: run, Env: newEnvironments(s.store, run)}
 	paths, err := platform.ResolvePaths()
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "forge dashboard:", err)

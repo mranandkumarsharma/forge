@@ -16,6 +16,7 @@ cleanup() {
     set +e # cleanup failures (e.g. wait reporting the killed listener) must not change status
     if [ -n "$CONTAINER" ]; then docker rm -f "$CONTAINER" >/dev/null 2>&1; fi
     if [ -n "$LISTENER_PID" ]; then kill "$LISTENER_PID" 2>/dev/null; wait "$LISTENER_PID" 2>/dev/null; fi
+    if [ -f "$WORK/shop/forge.yaml" ]; then "$WORK/forge" down -C "$WORK/shop" --yes >/dev/null 2>&1; fi
     rm -rf "$WORK"
     exit "$status"
 }
@@ -74,6 +75,29 @@ fs = json.load(open(sys.argv[1]))["data"]["findings"]
 for f in fs:
     assert f["id"].startswith(f["rule_id"] + ":") and f["evidence"] and f["next_step"], f
 print("ok: health", len(fs), "findings")' "$WORK/health.json" || fail "health output"
+
+# A forge.yaml environment: up, status, diff, and down with real processes.
+SHOP="$WORK/shop"
+mkdir -p "$SHOP"
+EPORT=$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+cat > "$SHOP/forge.yaml" <<EOF
+services:
+  prepare: {run: echo ran >> prepared, once: true}
+  web:
+    run: sh -c 'python3 -I -m http.server $EPORT --bind 127.0.0.1; true'
+    url: http://127.0.0.1:$EPORT/
+    port: $EPORT
+    depends_on: [prepare]
+EOF
+"$F" up -C "$SHOP" </dev/null >/dev/null 2>&1 && fail "up ran without confirmation"
+[ ! -e "$SHOP/prepared" ] || fail "up ran something before confirmation"
+"$F" up -C "$SHOP" --yes > "$WORK/up.txt" 2>&1 || { cat "$WORK/up.txt"; fail "up"; }
+"$F" status -C "$SHOP" >/dev/null || fail "status after up"
+echo 20 > "$SHOP/.nvmrc"
+"$F" diff -C "$SHOP" | grep -q '.nvmrc' || fail "diff did not show the new file"
+"$F" down -C "$SHOP" --yes >/dev/null || fail "down"
+python3 -I -c 'import socket,sys; s=socket.socket(); sys.exit(s.connect_ex(("127.0.0.1",int(sys.argv[1])))==0)' "$EPORT" || fail "server outlived down"
+echo "ok: forge up, status, diff, down on port $EPORT"
 
 # Docker checks run only when the docker CLI can reach an engine. They use a
 # disposable, labeled container that is always removed.

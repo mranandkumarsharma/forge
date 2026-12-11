@@ -36,6 +36,7 @@ restart, free a port, clean up) — always after a preview and a confirmation.
 | Interactive features (actions, project home, zero-config health, cleanup, notifications) | Done |
 | Start projects + logs, HTTP health checks, per-project usage, menu bar app | Done |
 | `forge top` actions (stop / free port / container / start project / open) + log pane | Done |
+| Project environments: `forge.yaml`, `up/down/status/init`, `check [--fix]`, `mark/diff` | Done (docs/environments.md); **Compose services untested against a real engine**; not in the web dashboard |
 | Signed release, Homebrew | **Blocked**: needs Apple Developer ID; Homebrew needs public repo or token |
 | Docker Desktop / OrbStack | **Untested** (only Colima 0.10.3 + Docker 29.5.2 tested) |
 | CI | GitHub Actions; last confirmed green run was `0b70fae`. The run for `ae2b169` was in progress at handoff — check with `gh run list --limit 1` |
@@ -53,7 +54,7 @@ Branches: `main` (all work). `phase0-foundation` is kept identical to `main`
   log: `~/Library/Application Support/Forge/agent.log`.
 - Config: `~/.config/forge/config.yaml` (defaults; **no expectations configured yet** — the user
   should Watch services from the dashboard's Projects tab).
-- Database: `~/Library/Application Support/Forge/forge.db` (schema version 7).
+- Database: `~/Library/Application Support/Forge/forge.db` (schema version 8).
 - Logs of processes Forge starts: `~/Library/Logs/Forge/<project>-<name>.log` (`$FORGE_HOME/logs` when set).
 - Docker: Colima, context `colima` active (the user created it). No containers at handoff.
 - ForgeBar (menu bar app) is **built but not installed** (`make menubar-install` to install).
@@ -95,6 +96,11 @@ Run tests that need real visibility from a **shell**, not `go run`/`go test` —
 | `forge health [--json]` | Findings; **exit 3** when warnings/errors exist |
 | `forge explain <id or short-id> [--json]` | Evidence behind a finding |
 | `forge history [--since 90m\|24h\|7d] [--json]` | First-vs-last changes in a window |
+| `forge init [--write]` | Draft forge.yaml |
+| `forge up` / `forge down [service...]` | Start / stop forge.yaml services after a preview |
+| `forge status [--json]` | Services vs forge.yaml; exit 3 unless all running |
+| `forge check [--fix] [--json]` | What stops the project from running; exit 3 on problems |
+| `forge mark` / `forge diff` | Save a known-good state / show what changed since |
 | `forge top [--interval 2s] [--read-only]` | Live TUI with confirm-first actions |
 | `forge dashboard [--port N] [--no-open]` | Local web UI on 127.0.0.1 |
 | `forge agent install\|uninstall\|status\|test\|run` | Background notifications (launchd) |
@@ -132,6 +138,10 @@ internal/actions/            the ONLY code that changes the machine: preview →
 internal/cleanup/            reclaimable-space scanner; items moved to Trash
 internal/discover/           suggestions (expectations) + runnables (start commands) from project files
 internal/runner/             starts runnables detached, logs, registry (started.json)
+internal/toolchain/           runtime versions project files ask for vs installed
+internal/devenv/              forge.yaml: parse, order, status, draft (read-only)
+internal/projcheck/           forge check
+internal/baseline/            forge mark/diff: capture and compare project states
 internal/agent/              launchd agent: plist, install/uninstall, state, notifications (osascript)
 internal/gitinfo/            branch (reads .git/HEAD) + change count (git status, cached)
 internal/launch/             open project in editor / Finder / Terminal
@@ -140,7 +150,7 @@ internal/webui/              go:embed of web/ build output (dist/.keep placehold
 internal/platform/           paths, OS version; macos/ = purego libproc bindings (+ cgo layout check)
 internal/config/             config.yaml load/validate; comment-preserving edits (AddExpectation…)
 internal/domain/             core types (no deps on other packages)
-migrations/                  0001…0007 SQL, embedded
+migrations/                  0001…0008 SQL, embedded
 web/                         React 19 + TypeScript + Vite 8; vitest + Testing Library; eslint
 macos/ForgeBar/              Swift/AppKit menu bar app reading agent.json
 scripts/                     smoke, failure, demo, bench-cli, bench-dashboard
@@ -167,7 +177,8 @@ system volume skipped), `memory.pressure`, `directory.growth` (only between comp
 Rules whose collector failed produce nothing. Finding ID = `<rule>:<6 hex of subject>`, stable.
 
 **Actions (internal/actions):** kinds `process.stop|kill`, `container.stop|start|restart`,
-`port.free`, `project.stop`, `project.start`, `cleanup`. Preview builds a plan (2-min TTL,
+`port.free`, `project.stop`, `project.start`, `cleanup`, `env.up`, `env.down`, and
+`project.repair` (CLI only: `PreviewRepairs`, not reachable from the API). Preview builds a plan (2-min TTL,
 single use); execute re-verifies identity (PID + start time ms; container ID; file exists;
 command binary on PATH) and records to the `actions` table. Refused: other users' processes,
 PID ≤ 1, Forge and its parent, `launchd/loginwindow/WindowServer/kernel_task`. `port.free` on a
@@ -220,6 +231,8 @@ incremental vacuum.
 10. **`__MACOSX` folders** (zip metadata) contain fake `.git` dirs — always skipped.
 11. **Agent/launchd PATH is minimal**; the runner augments PATH with Homebrew, Volta, bun, etc.
 12. **Without cgo, os/user can't resolve regular accounts** → numeric UIDs shown for other users.
+13. **Run dev builds with `FORGE_HOME` set.** A build with a new migration upgrades the user's real
+    database, and the installed older `forge` (and its agent) then refuses to open it.
 
 ---
 
@@ -258,7 +271,9 @@ incremental vacuum.
 4. **Signed + notarized build and a Homebrew tap** — needs an Apple Developer ID and a decision
    on repo visibility. Signing also removes the unsigned-parent socket restriction for forge.
 5. **Start ForgeBar at login** (SMAppService or a LaunchAgent) and an update channel.
-6. **Restart-on-crash for started projects** (opt-in) and port-conflict guidance on start.
+6. **Environments:** run a Compose service end to end on a real engine; add up/down to the web
+   dashboard (`env.up` can outlast the API's 90 s write timeout, so execute it asynchronously).
+7. **Restart-on-crash for started projects** (opt-in) and port-conflict guidance on start.
 
 ---
 
