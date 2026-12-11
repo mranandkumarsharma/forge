@@ -1,5 +1,7 @@
 # Forge
 
+[![CI](https://github.com/mranandkumarsharma/forge/actions/workflows/ci.yml/badge.svg)](https://github.com/mranandkumarsharma/forge/actions/workflows/ci.yml)
+
 Local, read-only observability for your macOS developer environment: what is
 running, which project owns it, what is using your resources, and why a local
 service is unhealthy.

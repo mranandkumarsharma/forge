@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then echo "Run gofmt on:"; echo "$unformatted"; exit 1; fi
+      - name: go vet
+        run: go vet ./...
+      - name: Test with cgo (verifies libproc layouts against the SDK)
+        run: go test -race -count=1 ./...
+      - name: Test without cgo (how forge is built)
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+      - name: Build
+        env:
+          CGO_ENABLED: "0"
+        run: go build -o forge ./cmd/forge && ./forge version
+
+  web:
+    name: Web dashboard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  e2e:
+    name: End-to-end (macOS)
+    needs: [go, web]
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build forge with the embedded dashboard
+        run: make all
+      - name: Dashboard is embedded
+        run: |
+          ./forge dashboard --port 7777 --no-open > dash.out 2>&1 &
+          for i in $(seq 20); do grep -q token= dash.out && break; sleep 0.5; done
+          curl -sf http://127.0.0.1:7777/ | grep -q '<div id="root">'
+          kill %1
+      - name: Smoke test
+        run: ./scripts/smoke.sh
+      - name: Failure scenarios
+        run: ./scripts/failure.sh
+      - name: Demo scenarios
+        run: ./scripts/demo.sh
