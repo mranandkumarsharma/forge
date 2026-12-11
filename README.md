@@ -4,7 +4,7 @@ Local, read-only observability for your macOS developer environment: what is
 running, which project owns it, what is using your resources, and why a local
 service is unhealthy.
 
-Status: week 2 (developer environment discovery). See `product_definition.md`, `architecture.md`,
+Status: week 3 (correlation and diagnosis). See `product_definition.md`, `architecture.md`,
 and `docs/platform-notes.md`.
 
 ## Build
@@ -30,13 +30,14 @@ put both somewhere else, for example for tests or demos.
 | `forge ports [--udp] [--port N] [--json]` | done |
 | `forge disk [--json]` | done |
 | `forge docker [--running] [--json]` | done (tested on Colima; Docker Desktop untested) |
-| `forge projects [--json]` | done |
-| `forge health`, `explain` | week 3 |
+| `forge projects [--active] [--json]` | done (shows linked processes, ports, containers) |
+| `forge health [--json]` | done |
+| `forge explain <id> [--json]` | done (accepts the short ID after the colon) |
 | `forge history` | week 4 |
 | `forge top` (live terminal dashboard) | week 5 |
 | `forge dashboard` (local web dashboard) | week 5 |
 
-Exit codes: `0` success, `1` failure, `2` usage error.
+Exit codes: `0` success, `1` failure, `2` usage error, `3` `forge health` found warnings or errors.
 
 ## Development
 

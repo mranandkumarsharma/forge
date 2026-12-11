@@ -15,6 +15,8 @@ const (
 	ExitOK      = 0
 	ExitFailure = 1 // the command ran and found a failure, or hit an error
 	ExitUsage   = 2 // invalid invocation
+	// ExitFindings means `forge health` ran and found warnings or errors.
+	ExitFindings = 3
 )
 
 // Version is set at build time with -ldflags "-X .../internal/app.Version=v0.1.0".

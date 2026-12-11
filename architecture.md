@@ -249,6 +249,21 @@ Every relationship should include evidence and confidence.
 
 Do not infer relationships solely from similar names.
 
+Implemented links and their confidence (`internal/correlate`):
+
+| Link | Evidence | Confidence |
+|---|---|---|
+| process owns listener | kernel socket table / lsof PID | high |
+| process in project | executable inside the project | high |
+| process in project | working directory inside the project | medium |
+| process in project | nearest linked ancestor process (up to 8 levels) | low |
+| container in project | Compose `project.working_dir` label inside the project | high |
+| container in project | bind mount from inside the project | medium |
+| container publishes host port | Engine API port binding (running containers only) | high |
+| host listener forwards to container | port published by a running container **and** listener owned by the engine's forwarder process | high |
+
+The most specific (longest) project root wins for nested projects. A forwarder name alone (Colima's is `ssh`) never links a listener to a container.
+
 Known limits:
 
 - A process's working directory frequently differs from its project (IDE-launched processes, `npm run`, `go run` temp binaries). Processes that cannot be linked by working directory or executable path under a project root remain unlinked.
@@ -280,6 +295,8 @@ Each finding contains:
 - Suggested next diagnostic step
 
 Avoid opaque health scores in the MVP.
+
+Implemented rules (`internal/rules`): `expectation.not-listening`, `expectation.unexpected-owner`, `expectation.owner-unknown` (info, when the owner is not visible), `container.unhealthy`, `container.restarting`, `container.exited-with-error` (info), `disk.low-space` (warning below 10% free, error below 5% or 5 GiB; the read-only system volume is skipped), `memory.pressure` (kernel-reported), `directory.growth` (only between two complete measurements). Rules whose input collector failed produce no findings.
 
 ## 7. Storage Design
 
@@ -363,7 +380,7 @@ CLI requirements:
 
 - Human-readable output by default.
 - Stable JSON output.
-- Predictable exit codes.
+- Predictable exit codes: 0 success, 1 failure, 2 usage error, 3 `forge health` found warnings or errors.
 - Clear warnings.
 - No hidden side effects.
 

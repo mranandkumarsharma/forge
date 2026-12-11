@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -136,5 +137,60 @@ func TestSaveSnapshotIsAtomic(t *testing.T) {
 	}
 	if n := count(t, s, "process_snapshots"); n != 0 {
 		t.Errorf("%d process rows after interrupted save", n)
+	}
+}
+
+func TestFindingRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "forge.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	f := domain.Finding{ID: "r.x:abc123", RuleID: "r.x", Severity: domain.SeverityWarning, Title: "t", Explanation: "e",
+		Subject:  domain.EntityRef{Kind: domain.EntityPort, Key: "tcp:3000", Label: "web"},
+		Evidence: []domain.Evidence{{Label: "l", Value: "v", Source: "ports"}}, Confidence: domain.ConfidenceHigh, NextStep: "n"}
+	for i, ts := range []int64{1000, 2000} {
+		snap := Snapshot{Command: "health", TakenAt: time.UnixMilli(ts), Findings: []domain.Finding{f},
+			Relationships: []domain.Relationship{{From: domain.EntityRef{Kind: "process", Key: "1@1"}, To: domain.EntityRef{Kind: "project", Key: "/p"}, Relation: "in_project", Confidence: "medium", Evidence: []string{"cwd"}}}}
+		if i == 1 {
+			snap.Findings[0].Title = "newer"
+		}
+		if _, err := s.SaveSnapshot(ctx, snap); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.LatestFinding(ctx, f.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Title != "newer" || got.Occurrences != 2 || got.FirstSeen.UnixMilli() != 1000 || got.TakenAt.UnixMilli() != 2000 ||
+		got.Subject.Key != "tcp:3000" || got.Evidence[0].Source != "ports" {
+		t.Errorf("got %+v", got)
+	}
+	if _, err := s.LatestFinding(ctx, "nope:000000"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("missing finding: err = %v", err)
+	}
+	if count(t, s, "relationships") != 2 {
+		t.Error("relationships not saved")
+	}
+}
+
+func TestPriorDirUsage(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "forge.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	save := func(ts int64, size uint64, complete bool) {
+		s.SaveSnapshot(ctx, Snapshot{Command: "disk", TakenAt: time.UnixMilli(ts), Dirs: []domain.DirUsage{{Path: "/c", AllocatedBytes: size, Complete: complete}}})
+	}
+	save(1000, 10, true)
+	save(2000, 99, false) // incomplete: ignored
+	save(3000, 30, true)  // not before cutoff
+	u, at, err := s.PriorDirUsage(ctx, []string{"/c", "/missing"}, time.UnixMilli(2500))
+	if err != nil || u["/c"].AllocatedBytes != 10 || at["/c"].UnixMilli() != 1000 || len(u) != 1 {
+		t.Fatalf("u=%v at=%v err=%v", u, at, err)
 	}
 }

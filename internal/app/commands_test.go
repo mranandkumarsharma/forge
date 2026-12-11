@@ -126,3 +126,13 @@ func TestCommandsFailOnBadConfig(t *testing.T) {
 		}
 	}
 }
+
+// repoRoot is the Forge repository root (tests run in internal/app).
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Dir(filepath.Dir(wd))
+}

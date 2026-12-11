@@ -13,16 +13,18 @@ import (
 // Snapshot is everything one command observed. Nil or empty parts were not
 // collected by that command.
 type Snapshot struct {
-	Command     string
-	TakenAt     time.Time
-	Host        *domain.Host
-	Processes   []domain.Process
-	Listeners   []domain.Listener
-	Filesystems []domain.Filesystem
-	Dirs        []domain.DirUsage
-	Docker      *domain.Docker
-	Projects    []domain.Project
-	Runs        []domain.CollectorRun
+	Command       string
+	TakenAt       time.Time
+	Host          *domain.Host
+	Processes     []domain.Process
+	Listeners     []domain.Listener
+	Filesystems   []domain.Filesystem
+	Dirs          []domain.DirUsage
+	Docker        *domain.Docker
+	Projects      []domain.Project
+	Findings      []domain.Finding
+	Relationships []domain.Relationship
+	Runs          []domain.CollectorRun
 }
 
 // SaveSnapshot writes s in a single transaction and returns its ID. An
@@ -45,6 +47,7 @@ func (s *Store) SaveSnapshot(ctx context.Context, snap Snapshot) (int64, error) 
 
 	steps := []func(context.Context, *sql.Tx, int64, Snapshot) error{
 		saveRuns, saveHost, saveProcesses, saveListeners, saveFilesystems, saveDirs, saveDocker, saveProjects,
+		saveFindings, saveRelationships,
 	}
 	for _, step := range steps {
 		if err := step(ctx, tx, id, snap); err != nil {
@@ -189,6 +192,27 @@ func saveProjects(ctx context.Context, tx *sql.Tx, _ int64, s Snapshot) error {
 			p := s.Projects[i]
 			m, _ := json.Marshal(p.Markers)
 			return []any{p.Root, string(m), ts, ts}
+		})
+}
+
+func saveFindings(ctx context.Context, tx *sql.Tx, id int64, s Snapshot) error {
+	return insertMany(ctx, tx, "findings",
+		`INSERT INTO findings(finding_id, snapshot_id, rule_id, severity, title, explanation, evidence, confidence, next_step, subject)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, len(s.Findings), func(i int) []any {
+			f := s.Findings[i]
+			evidence, _ := json.Marshal(f.Evidence)
+			subject, _ := json.Marshal(f.Subject)
+			return []any{f.ID, id, f.RuleID, string(f.Severity), f.Title, f.Explanation, string(evidence), string(f.Confidence), f.NextStep, string(subject)}
+		})
+}
+
+func saveRelationships(ctx context.Context, tx *sql.Tx, id int64, s Snapshot) error {
+	return insertMany(ctx, tx, "relationships",
+		`INSERT INTO relationships(snapshot_id, from_kind, from_key, to_kind, to_key, relation, evidence, confidence)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, len(s.Relationships), func(i int) []any {
+			r := s.Relationships[i]
+			evidence, _ := json.Marshal(r.Evidence)
+			return []any{id, string(r.From.Kind), r.From.Key, string(r.To.Kind), r.To.Key, r.Relation, string(evidence), string(r.Confidence)}
 		})
 }
 

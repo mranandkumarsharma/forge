@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mranandkumarsharma/forge/internal/collectors/docker"
+	"github.com/mranandkumarsharma/forge/internal/correlate"
 	"github.com/mranandkumarsharma/forge/internal/domain"
 	"github.com/mranandkumarsharma/forge/internal/output"
 	"github.com/mranandkumarsharma/forge/internal/platform"
@@ -131,13 +132,14 @@ type ProjectsReport struct {
 	SnapshotID int64                 `json:"snapshot_id"`
 	TakenAt    time.Time             `json:"taken_at"`
 	Roots      []string              `json:"roots"`
-	Projects   []domain.Project      `json:"projects"`
+	Projects   []ProjectView         `json:"projects"`
 	Collectors []domain.CollectorRun `json:"collectors"`
 }
 
 func runProjects(ctx context.Context, env *Env, args []string) int {
 	fs := newFlags(env, "projects")
 	asJSON := fs.Bool("json", false, "print JSON")
+	active := fs.Bool("active", false, "show only projects with running processes, ports, or containers")
 	if code, ok := parse(fs, args); !ok {
 		return code
 	}
@@ -148,12 +150,26 @@ func runProjects(ctx context.Context, env *Env, args []string) int {
 	defer s.close()
 
 	opts := s.projectOptions()
-	snap := gather(ctx, "projects", plan{projects: opts})
+	snap := gather(ctx, "projects", plan{projects: opts, processes: true, ports: true, docker: true})
+	g := correlate.Build(correlate.Input{Processes: snap.Processes, Listeners: snap.Listeners, Docker: snap.Docker,
+		Projects: snap.Projects, Forwarders: docker.Forwarders})
+	snap.Relationships = g.Relationships
 	id, saved := s.save(ctx, env, "projects", snap)
-	rep := ProjectsReport{SnapshotID: id, TakenAt: snap.TakenAt, Roots: opts.Roots, Projects: snap.Projects, Collectors: snap.Runs}
-	if rep.Projects == nil {
-		rep.Projects = []domain.Project{}
+
+	views := projectViews(snap, g)
+	if *active {
+		var keep []ProjectView
+		for _, v := range views {
+			if len(v.Processes)+len(v.Ports)+len(v.Containers) > 0 {
+				keep = append(keep, v)
+			}
+		}
+		views = keep
 	}
+	if views == nil {
+		views = []ProjectView{}
+	}
+	rep := ProjectsReport{SnapshotID: id, TakenAt: snap.TakenAt, Roots: opts.Roots, Projects: views, Collectors: snap.Runs}
 	if *asJSON {
 		if err := output.JSON(env.Stdout, "projects", rep); err != nil {
 			return ExitFailure
@@ -166,19 +182,62 @@ func runProjects(ctx context.Context, env *Env, args []string) int {
 		roots = append(roots, platform.RedactHome(r))
 	}
 	fmt.Fprintf(w, "Searched %s (depth %d)\n\n", strings.Join(roots, ", "), s.cfg.Projects.MaxDepth)
-	if len(rep.Projects) == 0 {
-		fmt.Fprintln(w, "No projects found. Add your code directories to projects.roots in the config file.")
+	if len(views) == 0 {
+		if *active {
+			fmt.Fprintln(w, "No project has running processes, listening ports, or containers.")
+		} else {
+			fmt.Fprintln(w, "No projects found. Add your code directories to projects.roots in the config file.")
+		}
 	} else {
 		tw := table(w)
-		fmt.Fprintln(tw, "  PROJECT\tMARKERS")
-		for _, p := range rep.Projects {
-			fmt.Fprintf(tw, "  %s\t%s\n", platform.RedactHome(p.Root), strings.Join(p.Markers, " "))
+		fmt.Fprintln(tw, "  PROJECT\tPROCESSES\tPORTS\tCONTAINERS\tMARKERS")
+		for _, v := range views {
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", platform.RedactHome(v.Root), fmtLinked(v.Processes),
+				fmtInts(v.Ports), orDash(strings.Join(v.Containers, ", ")), strings.Join(v.Markers, " "))
 		}
 		tw.Flush()
-		fmt.Fprintf(w, "\n%d projects\n", len(rep.Projects))
+		fmt.Fprintf(w, "\n%d projects. Process links by working directory are medium confidence; see 'forge projects --json' for evidence.\n", len(views))
 	}
 	printRuns(w, rep.Collectors)
 	return exitFor(snap, saved)
+}
+
+// fmtLinked summarizes linked processes, e.g. "node, esbuild (+3)".
+func fmtLinked(ps []LinkedProcess) string {
+	if len(ps) == 0 {
+		return "-"
+	}
+	seen := map[string]bool{}
+	var names []string
+	for _, p := range ps {
+		if !seen[p.Name] {
+			seen[p.Name] = true
+			names = append(names, p.Name)
+		}
+	}
+	s := strings.Join(names[:min(len(names), 3)], ", ")
+	if len(ps) > 3 {
+		s += fmt.Sprintf(" (%d total)", len(ps))
+	}
+	return truncate(s, 40)
+}
+
+func fmtInts(xs []int) string {
+	if len(xs) == 0 {
+		return "-"
+	}
+	var parts []string
+	for _, x := range xs {
+		parts = append(parts, fmt.Sprint(x))
+	}
+	return strings.Join(parts, " ")
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
 }
 
 // dockerCheck is the doctor line for Docker. An absent engine is a warning:

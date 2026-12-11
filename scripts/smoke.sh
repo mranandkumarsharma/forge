@@ -63,6 +63,18 @@ print("ok: inspect", d["process_count"], "processes")' "$WORK/inspect.json" || f
 
 "$F" disk >/dev/null || fail "disk"
 
+# health exits 3 when it finds problems on this machine; both are fine here.
+set +e
+"$F" health --json > "$WORK/health.json"; HEALTH=$?
+set -e
+[ "$HEALTH" -eq 0 ] || [ "$HEALTH" -eq 3 ] || fail "health exited $HEALTH"
+python3 -I -c '
+import json, sys
+fs = json.load(open(sys.argv[1]))["data"]["findings"]
+for f in fs:
+    assert f["id"].startswith(f["rule_id"] + ":") and f["evidence"] and f["next_step"], f
+print("ok: health", len(fs), "findings")' "$WORK/health.json" || fail "health output"
+
 # Docker checks run only when the docker CLI can reach an engine. They use a
 # disposable, labeled container that is always removed.
 if docker version >/dev/null 2>&1; then

@@ -206,7 +206,7 @@ Requirements:
 
 - Human-readable output by default.
 - Stable JSON schema.
-- Predictable exit codes.
+- Predictable exit codes: 0 success, 1 failure, 2 usage error, 3 `forge health` found warnings or errors.
 - Clear error and warning messages.
 - No hidden side effects.
 
