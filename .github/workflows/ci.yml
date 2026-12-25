@@ -16,7 +16,7 @@ concurrency:
 jobs:
   go:
     name: Go (macOS)
-    runs-on: macos-latest
+    runs-on: macos-15 # often free when macos-latest is not
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -71,7 +71,7 @@ jobs:
   e2e:
     name: End-to-end (macOS)
     needs: [go, web]
-    runs-on: macos-latest
+    runs-on: macos-15 # often free when macos-latest is not
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
