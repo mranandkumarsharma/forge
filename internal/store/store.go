@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	_ "modernc.org/sqlite" // pure-Go driver: keeps CGO_ENABLED=0 builds working
@@ -41,13 +42,22 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	q.Add("_pragma", "journal_mode(WAL)")
 	q.Add("_pragma", "foreign_keys(1)")
 	q.Add("_pragma", "synchronous(NORMAL)")
-	db, err := sql.Open("sqlite", "file:"+path+"?"+q.Encode())
+	// SQLite reads this as a URI, in which "%", "?", and "#" have a meaning.
+	db, err := sql.Open("sqlite", "file:"+(&url.URL{Path: path}).EscapedPath()+"?"+q.Encode())
 	if err != nil {
 		return nil, err
 	}
 	// One CLI process, short-lived: a single connection avoids self-contention.
 	db.SetMaxOpenConns(1)
 
+	// The agent, a dashboard, and a command can start together after an
+	// update. One prepares the database while the others wait.
+	unlock, err := lock(ctx, path+".lock")
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("waiting for another Forge to prepare the database: %w", err)
+	}
+	defer unlock()
 	s := &Store{db: db, path: path}
 	if err := s.enableIncrementalVacuum(ctx); err != nil {
 		db.Close()
@@ -58,6 +68,32 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+// lock takes an exclusive lock on the file at path, creating it if needed.
+func lock(ctx context.Context, path string) (unlock func(), err error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() { f.Close() }, nil // closing releases the lock
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
+			f.Close()
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			f.Close()
+			return nil, ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 }
 
 // ensureFile creates the database file 0600, or tightens an existing one.

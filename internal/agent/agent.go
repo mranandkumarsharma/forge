@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/mranandkumarsharma/forge/internal/domain"
+	"github.com/mranandkumarsharma/forge/internal/rules"
 )
 
 // Label is the launchd job label.
@@ -64,8 +65,11 @@ func SaveState(path string, st State) error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
+	// The menu bar's "Check now" can run beside the scheduled check, so each
+	// needs its own temporary file.
+	tmp := fmt.Sprintf("%s.%d.tmp", path, os.Getpid())
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		os.Remove(tmp)
 		return err
 	}
 	return os.Rename(tmp, path)
@@ -73,14 +77,35 @@ func SaveState(path string, st State) error {
 
 // Notification is one message to show.
 type Notification struct {
+	ID      string // of the finding
 	Title   string
 	Message string
 }
 
+// needs names the collectors each rule draws on. If one failed, the rule
+// finds nothing, which says nothing about the problem.
+var needs = map[string][]string{
+	rules.RuleNotListening:     {"ports"},
+	rules.RuleUnexpectedOwner:  {"ports", "processes", "projects", "docker"},
+	rules.RuleOwnerUnknown:     {"ports"},
+	rules.RuleHTTPUnhealthy:    {"ports", "http"},
+	rules.RuleContainerHealth:  {"docker"},
+	rules.RuleContainerRestart: {"docker"},
+	rules.RuleContainerExited:  {"docker"},
+	rules.RuleDiskLow:          {"filesystems"},
+	rules.RuleMemoryPressure:   {"host"},
+}
+
 // Diff compares current findings with what was already notified. It returns
 // notifications for new warnings/errors and for resolved ones, and the new
-// notified set. Notes (info) never notify.
-func Diff(prev map[string]string, findings []domain.Finding) ([]Notification, map[string]string) {
+// notified set. Notes (info) never notify. runs tells which checks failed.
+func Diff(prev map[string]string, runs []domain.CollectorRun, findings []domain.Finding) ([]Notification, map[string]string) {
+	failed := map[string]domain.WarningKind{}
+	for _, r := range runs {
+		if r.Status == domain.RunFailed {
+			failed[r.Collector] = r.FailKind
+		}
+	}
 	now := map[string]string{}
 	var out []Notification
 	for _, f := range findings {
@@ -93,20 +118,55 @@ func Diff(prev map[string]string, findings []domain.Finding) ([]Notification, ma
 			if f.Severity == domain.SeverityError {
 				title = "Forge: error"
 			}
-			out = append(out, Notification{Title: title, Message: f.Title})
+			out = append(out, Notification{ID: f.ID, Title: title, Message: f.Title})
 		}
 	}
-	var resolved []string
+	var resolved []Notification
 	for id, t := range prev {
-		if _, still := now[id]; !still {
-			resolved = append(resolved, t)
+		if _, still := now[id]; still {
+			continue
+		}
+		rule, _, _ := strings.Cut(id, ":")
+		if rule == rules.RuleDirGrowth {
+			continue // an event, not a state that ends
+		}
+		unseen, dockerClosed := false, false
+		for _, c := range needs[rule] {
+			kind, bad := failed[c]
+			if c == "docker" && kind == domain.WarnUnavailable {
+				dockerClosed = true // observed: there is no engine
+				continue
+			}
+			unseen = unseen || bad
+		}
+		switch {
+		case unseen:
+			now[id] = t // decide when the check works again
+		case dockerClosed && strings.HasPrefix(rule, "container."):
+			// Its container is gone with the engine, not repaired.
+		default:
+			resolved = append(resolved, Notification{ID: id, Title: "Forge: resolved", Message: t})
 		}
 	}
-	sort.Strings(resolved)
-	for _, t := range resolved {
-		out = append(out, Notification{Title: "Forge: resolved", Message: t})
+	sort.Slice(resolved, func(i, j int) bool { return resolved[i].Message < resolved[j].Message })
+	return append(out, resolved...), now
+}
+
+// Send delivers notes. One that fails is taken back out of now (or, for a
+// resolved problem, put back), so the next check sends it again.
+func Send(notes []Notification, now map[string]string, send func(Notification) error) []error {
+	var errs []error
+	for _, n := range notes {
+		if err := send(n); err != nil {
+			errs = append(errs, err)
+			if _, open := now[n.ID]; open {
+				delete(now, n.ID)
+			} else {
+				now[n.ID] = n.Message
+			}
+		}
 	}
-	return out, now
+	return errs
 }
 
 // notifyArgs builds the osascript command. Text is passed as arguments, not
@@ -219,8 +279,8 @@ func PlistPath(home string) string {
 	return filepath.Join(home, "Library", "LaunchAgents", Label+".plist")
 }
 
-// launchctl runs launchctl for the current user's GUI domain.
-func launchctl(args ...string) ([]byte, error) {
+// launchctl runs launchctl for the current user's GUI domain. Tests replace it.
+var launchctl = func(args ...string) ([]byte, error) {
 	return exec.Command("/bin/launchctl", args...).CombinedOutput()
 }
 
@@ -240,11 +300,17 @@ func Install(home, exe, logPath string, env map[string]string) (string, error) {
 	if err := os.WriteFile(path, b, 0o644); err != nil {
 		return "", err
 	}
-	if out, err := launchctl("bootstrap", domainTarget(), path); err != nil {
-		os.Remove(path) // a failed install leaves nothing behind
-		return "", fmt.Errorf("launchctl bootstrap: %v: %s", err, bytes.TrimSpace(out))
+	// bootout returns before launchd has let go of the old job; until then
+	// bootstrap fails.
+	var out []byte
+	for range 10 {
+		if out, err = launchctl("bootstrap", domainTarget(), path); err == nil {
+			return path, nil
+		}
+		time.Sleep(200 * time.Millisecond)
 	}
-	return path, nil
+	os.Remove(path) // a failed install leaves nothing behind
+	return "", fmt.Errorf("launchctl bootstrap: %v: %s", err, bytes.TrimSpace(out))
 }
 
 // TemporaryPath reports whether exe lives somewhere that is cleaned up

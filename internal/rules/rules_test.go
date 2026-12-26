@@ -248,3 +248,35 @@ func TestHTTPHealth(t *testing.T) {
 		}
 	}
 }
+
+// While Docker does not answer, its port forwarder looks like any other
+// program. That is missing data, not a wrong owner.
+func TestDockerOwnerWithoutDockerData(t *testing.T) {
+	in := world()
+	in.Docker, in.Collected["docker"] = nil, false
+	if fs := eval(in); len(fs) != 0 {
+		t.Errorf("guessed without Docker data: %v", rulesOf(fs))
+	}
+	// A program that is no engine's forwarder is still a wrong owner.
+	in.Listeners[1].PID = ip(30)
+	if fs := eval(in); len(fs) != 1 || fs[0].RuleID != RuleUnexpectedOwner {
+		t.Errorf("postgres on Docker's port: %v", rulesOf(fs))
+	}
+}
+
+// 5 GiB is little for a Mac's disk, but a USB stick can be smaller.
+func TestSmallVolumes(t *testing.T) {
+	in := world()
+	in.Filesystems = append(in.Filesystems, domain.Filesystem{MountPoint: "/Volumes/Stick", TotalBytes: 4 << 30, AvailableBytes: 3 << 30})
+	if fs := eval(in); len(fs) != 0 {
+		t.Errorf("75%% free: %+v", fs)
+	}
+	in.Filesystems[2].AvailableBytes = 100 << 20
+	if fs := eval(in); len(fs) != 1 || fs[0].Severity != domain.SeverityError {
+		t.Errorf("2%% free: %+v", fs)
+	}
+	in.Filesystems[2] = domain.Filesystem{MountPoint: "/Volumes/Small", TotalBytes: 60 << 30, AvailableBytes: 4 << 30}
+	if fs := eval(in); len(fs) != 1 || fs[0].Severity != domain.SeverityError {
+		t.Errorf("4 GiB of 60 free: %+v", fs)
+	}
+}

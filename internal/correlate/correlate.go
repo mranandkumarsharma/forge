@@ -36,6 +36,9 @@ type Graph struct {
 	// ListenerContainer maps a listener key to the container it forwards to,
 	// when the listener is held by the engine's forwarder.
 	ListenerContainer map[string]domain.Container
+	// Forwarders are the process names that hold container ports, for every
+	// kind of engine.
+	Forwarders map[string]bool
 }
 
 // Link is a project association with its confidence.
@@ -83,6 +86,12 @@ func Build(in Input) Graph {
 		ContainerProject:  map[string]Link{},
 		PortContainer:     map[string]domain.Container{},
 		ListenerContainer: map[string]domain.Container{},
+		Forwarders:        map[string]bool{},
+	}
+	for _, names := range in.Forwarders {
+		for _, n := range names {
+			g.Forwarders[n] = true
+		}
 	}
 	procs := make(map[int]domain.Process, len(in.Processes))
 	for _, p := range in.Processes {

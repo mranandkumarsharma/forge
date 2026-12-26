@@ -6,10 +6,12 @@ package live
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/mranandkumarsharma/forge/internal/config"
+	"github.com/mranandkumarsharma/forge/internal/domain"
 	"github.com/mranandkumarsharma/forge/internal/engine"
 	"github.com/mranandkumarsharma/forge/internal/store"
 )
@@ -46,6 +48,7 @@ type Service struct {
 	lastErr     error
 	lastPersist time.Time
 	savedID     int64
+	saveErr     error // of the last attempt to save
 }
 
 // New returns a service with the defaults from the architecture: 2 s
@@ -136,19 +139,28 @@ func (s *Service) collect(prev *Result, persist bool) (Result, error) {
 	r := Result{Analysis: a}
 	if persist {
 		id, err := s.Store.SaveSnapshot(ctx, a.Snap)
-		if err != nil {
-			return Result{}, err
+		if err == nil {
+			// Retention failure must not hide live data; it is retried next save.
+			_, _ = s.Store.ApplyRetention(ctx, engine.Retention(cfg), s.now())
 		}
-		// Retention failure must not hide live data; it is retried next save.
-		_, _ = s.Store.ApplyRetention(ctx, engine.Retention(cfg), s.now())
 		s.mu.Lock()
-		s.lastPersist, s.savedID = s.now(), id
+		s.lastPersist, s.saveErr = s.now(), err
+		if err == nil {
+			s.savedID = id
+		}
 		s.mu.Unlock()
 		r.SnapshotID = id
 	}
 	s.mu.Lock()
 	r.SavedID = s.savedID
+	saveErr := s.saveErr
 	s.mu.Unlock()
+	if saveErr != nil {
+		// A full disk is when live data matters most: show it, and say that
+		// history has a gap.
+		r.Snap.Runs = append(slices.Clip(r.Snap.Runs), domain.CollectorRun{Collector: "history", Status: domain.RunFailed,
+			FailKind: domain.WarnUnavailable, Error: "snapshot not saved: " + saveErr.Error(), StartedAt: s.now()})
+	}
 	return r, nil
 }
 

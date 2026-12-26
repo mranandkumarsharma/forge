@@ -136,11 +136,9 @@ func agentRun(ctx context.Context, env *Env, statePath string) int {
 			st.LastSave = time.Now()
 		}
 	}
-	notes, now := agent.Diff(st.Notified, a.Snap.Findings)
-	for _, n := range notes {
-		if err := agent.Notify(ctx, n); err != nil {
-			fmt.Fprintln(env.Stderr, "forge agent: notification failed:", err)
-		}
+	notes, now := agent.Diff(st.Notified, a.Snap.Runs, a.Snap.Findings)
+	for _, err := range agent.Send(notes, now, func(n agent.Notification) error { return agent.Notify(ctx, n) }) {
+		fmt.Fprintln(env.Stderr, "forge agent: notification failed:", err)
 	}
 	st.Notified = now
 	return ExitOK

@@ -168,6 +168,9 @@ func ownerMismatch(in Input, e config.Expectation, l domain.Listener, p domain.P
 		if _, ok := in.Graph.ListenerContainer[correlate.ListenerKey(l)]; ok {
 			return "", ""
 		}
+		if !in.Collected["docker"] && (!known || in.Graph.Forwarders[p.Name]) {
+			return "", "" // it can be the forwarder of a container Forge could not see
+		}
 		return fmt.Sprintf("The configuration expects a Docker container to publish port %d, but the listener is not the Docker engine's port forwarder for a running container.", e.Port), domain.ConfidenceHigh
 	}
 	if e.Owner != "" && known && !strings.EqualFold(p.Name, e.Owner) {
@@ -316,7 +319,7 @@ func disks(in Input) []domain.Finding {
 		frac := float64(f.AvailableBytes) / float64(f.TotalBytes)
 		sev := domain.Severity("")
 		switch {
-		case frac < diskErrorFraction || f.AvailableBytes < diskErrorBytes:
+		case frac < diskErrorFraction || frac < diskWarnFraction && f.AvailableBytes < diskErrorBytes:
 			sev = domain.SeverityError
 		case frac < diskWarnFraction:
 			sev = domain.SeverityWarning
@@ -329,7 +332,7 @@ func disks(in Input) []domain.Finding {
 			"Builds, containers, and databases fail in confusing ways when the disk fills up.",
 			"Find what is large with: forge disk (add monitored_dirs for caches you suspect).",
 			ev("available", bytes(f.AvailableBytes), "filesystems"), ev("total", bytes(f.TotalBytes), "filesystems"),
-			ev("thresholds", fmt.Sprintf("warning below %.0f%%, error below %.0f%% or %s", diskWarnFraction*100, diskErrorFraction*100, bytes(diskErrorBytes)), "rule")))
+			ev("thresholds", fmt.Sprintf("warning below %.0f%% free; error below %.0f%%, or below %.0f%% with less than %s free", diskWarnFraction*100, diskErrorFraction*100, diskWarnFraction*100, bytes(diskErrorBytes)), "rule")))
 	}
 	return out
 }
