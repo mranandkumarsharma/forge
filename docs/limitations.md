@@ -28,6 +28,8 @@ says how Forge reports it, so a limitation never looks like a clean result.
 
 ## Starting, logs, health checks
 
+- **The dashboard link holds its access token.** Forge passes the link to macOS to open the browser, so for a moment another user of the same Mac could read it in the process list. Use `--no-open` on a shared Mac.
+- **A log over 10 MiB is set aside** (as `.old`, one per command) when its command starts again. A command that never restarts can write more.
 - **Logs exist only for processes Forge started** (and for containers, via Docker). macOS does not let one program read another program's output, so servers you start in your own terminal show no logs in Forge.
 - **Start commands come only from the project's files** (`package.json` dev/start/serve, compose files, `Procfile`). Forge never runs a command typed into the UI. Started processes run detached in their own session and keep running after the dashboard closes.
 - **Health URLs must point to this Mac.** Forge does not follow redirects to other hosts and does not keep response bodies.
@@ -55,5 +57,8 @@ says how Forge reports it, so a limitation never looks like a clean result.
 
 ## By design
 
-- Forge never kills processes, stops containers, deletes files, or switches the Docker context. It prints the next diagnostic step instead.
+- Forge never stops a process or container or removes files by itself. The health checks only print the next diagnostic step. Actions run after a preview and a confirmation (or `--yes`), and folders go to the Trash. Forge never switches the Docker context.
+- Forge does not run programs that a project's own git settings name (filters, fsmonitor, hooks). In a repository that sets its own filters, the number of changed files is not shown; changes inside submodules are not counted.
+- `Procfile` lines with hidden or control characters are not offered as start commands.
+- Names with control characters are shown with `?` in text output. JSON output has the real name.
 - Without `expectations` in the config file, Forge does not guess which services should be running, so `forge health` checks only containers, disk, memory, and monitored directories.

@@ -2,33 +2,63 @@
 
 [![CI](https://github.com/mranandkumarsharma/forge/actions/workflows/ci.yml/badge.svg)](https://github.com/mranandkumarsharma/forge/actions/workflows/ci.yml)
 
-Local, read-only observability for your macOS developer environment: what is
-running, which project owns it, what is using your resources, and why a local
-service is unhealthy.
+**What is running on this Mac, which project does it belong to, and why does
+my local service not work?** Forge answers that in the terminal, in a web
+dashboard, and in the menu bar. It runs only on your Mac, needs no account,
+and sends nothing anywhere.
 
-Status: MVP complete (weeks 1–6). Docs: `docs/json-contract.md`, `docs/performance.md`, `docs/limitations.md`, `docs/platform-notes.md`. See `product_definition.md`, `architecture.md`,
-and `docs/platform-notes.md`.
+![The Forge dashboard with two sample projects: one is running, the other should listen on port 8000 but does not](docs/dashboard.png)
 
-## Build
+*Made-up sample projects.* The same in the terminal:
 
-Requires Go 1.27+ (no cgo, no Xcode tools). The web dashboard additionally needs Node.js 20+ at build time only.
+```console
+$ forge ports --port 5173
+  PROTO  ADDRESS    PORT  PID    PROCESS  USER
+  tcp    127.0.0.1  5173  45553  Python   you
 
-```bash
-make            # builds web/ into internal/webui/dist, then the forge binary
-./forge doctor
+$ forge health
+0 error(s), 1 warning(s), 0 note(s)
+
+WARNING shop-api is not listening on port 8000
+        id: expectation.not-listening:876767   confidence: high
+        next: Start shop-api, or check its logs for why it exited. Verify with: forge ports --port 8000
 ```
 
-`CGO_ENABLED=0 go build ./cmd/forge` also works without Node; `forge dashboard` then serves the API and a page explaining how to build the frontend.
+- **Looks first, changes only when you confirm.** Stopping a process, freeing a port, or cleaning up
+  shows the exact steps before anything happens. Forge checks each target again just before acting,
+  and refuses other users' processes. Folders go to the Trash.
+- **Says what it does not know.** If a check could not run, the result says so.
 
-`forge doctor` creates `~/.config/forge/config.yaml` (defaults) and
-`~/Library/Application Support/Forge/forge.db` if absent. Set `FORGE_HOME` to
-put both somewhere else, for example for tests or demos.
+## Try it in one minute
+
+You need a Mac, Go 1.27+, and Node.js 20+ (only to build the dashboard).
+
+```bash
+git clone https://github.com/mranandkumarsharma/forge.git && cd forge
+make
+./forge dashboard
+```
+
+Forge looks for projects in `~/code`, `~/src`, `~/dev`, `~/Projects`, and
+`~/Documents`. If yours are elsewhere, change `projects.roots` in
+`~/.config/forge/config.yaml`, which the first start creates. History is kept
+in `~/Library/Application Support/Forge/`. To put both somewhere else for a
+trial, run `export FORGE_HOME=/tmp/forge-try` first.
+
+Without Node, `CGO_ENABLED=0 go build ./cmd/forge` builds everything except the web page.
+
+## Limits
+
+- **macOS only**, tested on Apple silicon with macOS 27.2. Intel Macs and Docker Desktop are untested;
+  Docker is tested with Colima.
+- Without root, macOS hides the folders of other users' processes. Forge does not ask for root.
+- Logs exist only for programs Forge started, and for containers.
+- Compose services in `forge.yaml` were tested only with a stand-in for Docker, not a real engine.
+- The menu bar app is not signed, so macOS may ask before opening it.
+
+The full list is in [docs/limitations.md](docs/limitations.md).
 
 ## Using the dashboard
-
-```bash
-make && ./forge dashboard
-```
 
 - **Projects** (home): your repos as cards — servers with clickable ports, containers, git branch and
   uncommitted changes. Open a project in your editor, Finder, or Terminal; stop a server, a container,
@@ -40,9 +70,6 @@ make && ./forge dashboard
 - **Cleanup**: scan for reclaimable space (node_modules, language caches, unused Docker data), pick
   items, confirm. Folders go to the Trash.
 - **Activity**: every action Forge has taken.
-
-Every change shows a preview of exactly what will happen and needs a click on **Confirm**. Forge
-re-checks each target just before acting and refuses other users' processes and session-critical ones.
 
 ### Project environments
 
@@ -79,7 +106,7 @@ make install                  # builds and installs ~/bin/forge (safe for a runn
 
 ## Commands
 
-| Command | Status |
+| Command | Notes |
 |---|---|
 | `forge version` | done |
 | `forge doctor [--json]` | done (platform, config, database, socket visibility) |
@@ -116,6 +143,10 @@ make bench           # Go benchmarks and CLI latency/memory (see docs/performanc
 
 Frontend development: run `./forge dashboard --port 7777 --no-open`, then `cd web && npm run dev`
 and open the Vite URL with the printed `#token=…` appended. Vite proxies `/api` to Forge.
+
+More: [architecture](architecture.md), [JSON output](docs/json-contract.md),
+[performance](docs/performance.md), [platform notes](docs/platform-notes.md),
+[product definition](product_definition.md).
 
 Run the built binary directly from a terminal. Under `go run`, macOS hides
 other processes' sockets from Forge (see `docs/platform-notes.md` section 4a);
