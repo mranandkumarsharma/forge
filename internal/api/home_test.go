@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -87,6 +88,10 @@ func TestHomeAndWatch(t *testing.T) {
 	c = getHome().Projects[0]
 	if len(c.Watching) != 2 || len(c.Suggestions) != 0 || len(c.Findings) != 1 {
 		t.Fatalf("after watch: watching=%v suggestions=%v findings=%v", c.Watching, c.Suggestions, c.Findings)
+	}
+	// The page reads these exact names; Go's decoder would accept others.
+	if _, body := do(t, "GET", base+"/api/v1/home", auth); !strings.Contains(strings.Join(strings.Fields(body), ""), `"name":"shop-api","port":3200,"project":`) {
+		t.Errorf("watched services in the answer: %s", body)
 	}
 	if resp, _ := post(t, base+"/api/v1/watch", "application/json", WatchRequest{Name: "shop", Port: 3100}); resp.StatusCode != 409 {
 		t.Errorf("duplicate watch: %d", resp.StatusCode)

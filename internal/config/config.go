@@ -45,13 +45,13 @@ type MonitoredDir struct {
 
 // Expectation declares a service the user expects to be running.
 type Expectation struct {
-	Name    string `yaml:"name"`
-	Port    int    `yaml:"port"`
-	Owner   string `yaml:"owner,omitempty"`   // process name, or "docker"
-	Project string `yaml:"project,omitempty"` // project root path
+	Name    string `yaml:"name" json:"name"`
+	Port    int    `yaml:"port" json:"port"`
+	Owner   string `yaml:"owner,omitempty" json:"owner,omitempty"`     // process name, or "docker"
+	Project string `yaml:"project,omitempty" json:"project,omitempty"` // project root path
 	// URL, when set, is requested every check; a 4xx/5xx response, error,
 	// or timeout is a finding. It must point to this Mac.
-	URL string `yaml:"url,omitempty"`
+	URL string `yaml:"url,omitempty" json:"url,omitempty"`
 }
 
 type Retention struct {
