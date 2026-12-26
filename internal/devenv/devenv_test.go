@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -206,5 +207,22 @@ func TestGenerateAndWrite(t *testing.T) {
 	}
 	if _, err := Load(t.TempDir()); !errors.Is(err, ErrNoFile) {
 		t.Errorf("missing file: %v", err)
+	}
+}
+
+func TestLoadRefusesAPipe(t *testing.T) {
+	root := t.TempDir()
+	if err := syscall.Mkfifo(filepath.Join(root, FileName), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := Load(root); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil || errors.Is(err, ErrNoFile) {
+			t.Errorf("err = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Load blocked on a pipe")
 	}
 }

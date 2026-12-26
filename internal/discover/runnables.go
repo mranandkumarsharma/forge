@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Runnable is a way to start a project, taken from its own files. Forge
@@ -33,6 +34,17 @@ const (
 	KindCompose = "compose"
 	KindTask    = "task"
 )
+
+// Printable reports whether s looks on screen like what it is: no control
+// characters and no invisible formatting such as bidirectional overrides.
+func Printable(s string) bool {
+	for _, r := range s {
+		if !unicode.IsPrint(r) || r == unicode.ReplacementChar {
+			return false
+		}
+	}
+	return true
+}
 
 // ComposeFile returns the name of dir's Compose file, or "".
 func ComposeFile(dir string) string {
@@ -89,6 +101,10 @@ func Runnables(root string) []Runnable {
 			name, cmd, ok := strings.Cut(sc.Text(), ":")
 			name, cmd = strings.TrimSpace(name), strings.TrimSpace(cmd)
 			if !ok || name == "" || cmd == "" || strings.HasPrefix(name, "#") {
+				continue
+			}
+			// The user confirms this text, so it must look like what runs.
+			if !Printable(name) || !Printable(cmd) {
 				continue
 			}
 			// Procfile commands are shell lines; run them the way Foreman does.

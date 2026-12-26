@@ -17,12 +17,12 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/mranandkumarsharma/forge/internal/collectors/httpcheck"
 	"github.com/mranandkumarsharma/forge/internal/discover"
+	"github.com/mranandkumarsharma/forge/internal/safefile"
 	"github.com/mranandkumarsharma/forge/internal/toolchain"
 )
 
@@ -76,15 +76,10 @@ func Load(root string) (Spec, error) {
 		root = real
 	}
 	path := filepath.Join(root, FileName)
-	f, err := os.Open(path)
+	b, err := safefile.Read(path, 1<<20)
 	if errors.Is(err, os.ErrNotExist) {
 		return Spec{}, fmt.Errorf("%w in %s", ErrNoFile, root)
 	}
-	if err != nil {
-		return Spec{}, err
-	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, 1<<20))
 	if err != nil {
 		return Spec{}, err
 	}
@@ -119,7 +114,7 @@ func Parse(root string, data []byte) (Spec, error) {
 
 	var errs []error
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
-	if !printable(s.Name) {
+	if !discover.Printable(s.Name) {
 		bad("name contains hidden or control characters")
 	}
 	for tool, c := range s.Requires.Tools {
@@ -151,7 +146,7 @@ func Parse(root string, data []byte) (Spec, error) {
 			bad("%s: set exactly one of run and compose", at)
 		// What the user confirms must be what runs: refuse characters that
 		// could hide or reorder part of the command on screen.
-		case !printable(svc.Run):
+		case !discover.Printable(svc.Run):
 			bad("%s.run: contains a line break or hidden characters; put longer commands in a script", at)
 		case svc.Compose != "" && !serviceName.MatchString(svc.Compose):
 			bad("%s.compose: %q is not a Compose service name", at, svc.Compose)
@@ -159,7 +154,7 @@ func Parse(root string, data []byte) (Spec, error) {
 		if svc.Once && (svc.Compose != "" || svc.Port != 0 || svc.URL != "") {
 			bad("%s: once is for commands that finish; it cannot have compose, port, or url", at)
 		}
-		if svc.Dir != "" && (!filepath.IsLocal(svc.Dir) || !printable(svc.Dir)) {
+		if svc.Dir != "" && (!filepath.IsLocal(svc.Dir) || !discover.Printable(svc.Dir)) {
 			bad("%s.dir: must be a path inside the project", at)
 		}
 		if svc.Port < 0 || svc.Port > 65535 {
@@ -172,7 +167,7 @@ func Parse(root string, data []byte) (Spec, error) {
 			ports[svc.Port] = name
 		}
 		if svc.URL != "" {
-			if err := httpcheck.Local(svc.URL); err != nil || !printable(svc.URL) {
+			if err := httpcheck.Local(svc.URL); err != nil || !discover.Printable(svc.URL) {
 				bad("%s.url: must be an http or https URL on this Mac", at)
 			}
 		}
@@ -195,17 +190,6 @@ func Parse(root string, data []byte) (Spec, error) {
 }
 
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-
-// printable rejects control characters and invisible formatting characters
-// such as bidirectional overrides.
-func printable(s string) bool {
-	for _, r := range s {
-		if !unicode.IsPrint(r) || r == unicode.ReplacementChar {
-			return false
-		}
-	}
-	return true
-}
 
 // fileOrder returns the service names as written, so services start in the
 // order the author listed them wherever dependencies allow.

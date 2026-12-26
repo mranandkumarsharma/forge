@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -25,6 +24,7 @@ import (
 	"github.com/mranandkumarsharma/forge/internal/domain"
 	"github.com/mranandkumarsharma/forge/internal/gitinfo"
 	"github.com/mranandkumarsharma/forge/internal/projcheck"
+	"github.com/mranandkumarsharma/forge/internal/safefile"
 	"github.com/mranandkumarsharma/forge/internal/store"
 	"github.com/mranandkumarsharma/forge/internal/toolchain"
 )
@@ -247,7 +247,7 @@ func captureGit(ctx context.Context, root string) *Git {
 func git(ctx context.Context, root string, args ...string) string {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "git", append([]string{"--no-optional-locks", "-C", root}, args...)...).Output()
+	out, err := gitinfo.Run(ctx, root, args...)
 	if err != nil {
 		return ""
 	}
@@ -273,17 +273,14 @@ func CommitsBetween(ctx context.Context, root, from, to string) string {
 }
 
 func hash(path string) string {
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 64<<20 {
-		return ""
-	}
-	f, err := os.Open(path)
+	f, err := safefile.Open(path)
 	if err != nil {
 		return ""
 	}
 	defer f.Close()
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	const limit = 64 << 20
+	if n, err := io.Copy(h, io.LimitReader(f, limit+1)); err != nil || n > limit {
 		return ""
 	}
 	return hex.EncodeToString(h.Sum(nil)[:8])

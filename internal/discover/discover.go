@@ -6,7 +6,6 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -14,6 +13,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/mranandkumarsharma/forge/internal/safefile"
 )
 
 // Suggestion is a service Forge thinks the project runs.
@@ -28,11 +29,7 @@ type Suggestion struct {
 const maxFile = 1 << 20 // ignore files larger than 1 MiB
 
 func read(path string) ([]byte, bool) {
-	info, err := os.Stat(path)
-	if err != nil || info.IsDir() || info.Size() > maxFile {
-		return nil, false
-	}
-	b, err := os.ReadFile(path)
+	b, err := safefile.Read(path, maxFile)
 	return b, err == nil
 }
 

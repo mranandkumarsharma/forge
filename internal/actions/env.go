@@ -18,6 +18,7 @@ import (
 	"github.com/mranandkumarsharma/forge/internal/discover"
 	"github.com/mranandkumarsharma/forge/internal/live"
 	"github.com/mranandkumarsharma/forge/internal/runner"
+	"github.com/mranandkumarsharma/forge/internal/safefile"
 )
 
 // ErrNothingToDo means the environment is already in the requested state.
@@ -494,7 +495,7 @@ func (p *Planner) PreviewRepairs(root string, repairs []Repair) (Plan, error) {
 					return nil
 				},
 				run: func(context.Context) (string, error) {
-					b, err := os.ReadFile(from)
+					b, err := safefile.Read(from, 1<<20)
 					if err != nil {
 						return "", err
 					}
@@ -505,6 +506,7 @@ func (p *Planner) PreviewRepairs(root string, repairs []Repair) (Plan, error) {
 					}
 					if _, err := f.Write(b); err != nil {
 						f.Close()
+						os.Remove(to) // half a file would look like a finished one
 						return "", err
 					}
 					return "created; fill in the real values", f.Close()

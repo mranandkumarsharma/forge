@@ -4,10 +4,11 @@ import (
 	"bufio"
 	"encoding/json"
 	"io"
-	"os"
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/mranandkumarsharma/forge/internal/safefile"
 )
 
 // EnvFiles are the files a project's local variables are read from.
@@ -18,7 +19,7 @@ var envLine = regexp.MustCompile(`^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=
 // EnvNames returns the variable names defined in an env file, and whether
 // each has a non-empty value. Values are never returned or kept.
 func EnvNames(path string) (map[string]bool, error) {
-	f, err := os.Open(path)
+	f, err := safefile.Open(path)
 	if err != nil {
 		return nil, err
 	}
@@ -67,11 +68,7 @@ type npmLock struct {
 }
 
 func readJSON(path string, v any) bool {
-	info, err := os.Stat(path)
-	if err != nil || info.Size() > 64<<20 {
-		return false
-	}
-	b, err := os.ReadFile(path)
+	b, err := safefile.Read(path, 64<<20)
 	return err == nil && json.Unmarshal(b, v) == nil
 }
 

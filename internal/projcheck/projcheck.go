@@ -174,7 +174,7 @@ func hint(tool, constraint string) string {
 func (c *checker) tools(ctx context.Context, dir, suffix string, extra map[string]string) {
 	reqs := toolchain.Requirements(dir)
 	for tool, constraint := range extra {
-		reqs = append(reqs, toolchain.Requirement{Tool: tool, Constraint: constraint, Source: devenv.FileName})
+		reqs = append(reqs, toolchain.Require(tool, constraint, devenv.FileName))
 	}
 	names := map[string]bool{}
 	for _, t := range toolchain.Uses(dir) {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mranandkumarsharma/forge/internal/runner"
+	"github.com/mranandkumarsharma/forge/internal/safefile"
 )
 
 // Requirement is a runtime version a project file asks for.
@@ -54,9 +55,12 @@ func Names() []string {
 	return out
 }
 
+// readFile reads one of a project's own files.
+func readFile(path string) ([]byte, error) { return safefile.Read(path, 4<<20) }
+
 func firstLine(path string) string {
-	b, err := os.ReadFile(path)
-	if err != nil || len(b) > 64<<10 {
+	b, err := safefile.Read(path, 64<<10)
+	if err != nil {
 		return ""
 	}
 	for _, l := range strings.Split(string(b), "\n") {
@@ -77,7 +81,9 @@ func Requirements(dir string) []Requirement {
 	var out []Requirement
 	add := func(tool, constraint, source string, pin bool) {
 		if constraint = strings.TrimSpace(constraint); constraint != "" {
-			out = append(out, Requirement{Tool: tool, Constraint: constraint, Source: source, Pin: pin})
+			r := Require(tool, constraint, source)
+			r.Pin = pin
+			out = append(out, r)
 		}
 	}
 	for _, f := range []struct{ file, tool string }{
@@ -85,7 +91,7 @@ func Requirements(dir string) []Requirement {
 	} {
 		add(f.tool, strings.TrimPrefix(firstLine(filepath.Join(dir, f.file)), "ruby-"), f.file, true)
 	}
-	if b, err := os.ReadFile(filepath.Join(dir, ".tool-versions")); err == nil {
+	if b, err := readFile(filepath.Join(dir, ".tool-versions")); err == nil {
 		names := map[string]string{"nodejs": "node", "node": "node", "python": "python", "golang": "go", "go": "go", "ruby": "ruby", "java": "java"}
 		sc := bufio.NewScanner(strings.NewReader(string(b)))
 		for sc.Scan() {
@@ -95,7 +101,7 @@ func Requirements(dir string) []Requirement {
 			}
 		}
 	}
-	if b, err := os.ReadFile(filepath.Join(dir, "package.json")); err == nil {
+	if b, err := readFile(filepath.Join(dir, "package.json")); err == nil {
 		var pkg struct {
 			Engines map[string]any `json:"engines"`
 		}
@@ -105,12 +111,12 @@ func Requirements(dir string) []Requirement {
 			}
 		}
 	}
-	if b, err := os.ReadFile(filepath.Join(dir, "go.mod")); err == nil {
+	if b, err := readFile(filepath.Join(dir, "go.mod")); err == nil {
 		if m := goDirective.FindSubmatch(b); m != nil {
 			add("go", ">="+string(m[1]), "go.mod", false)
 		}
 	}
-	if b, err := os.ReadFile(filepath.Join(dir, "pyproject.toml")); err == nil {
+	if b, err := readFile(filepath.Join(dir, "pyproject.toml")); err == nil {
 		if m := requiresPython.FindSubmatch(b); m != nil {
 			add("python", string(m[1]), "pyproject.toml", false)
 		}
@@ -183,15 +189,44 @@ func Find(ctx context.Context, tool, dir string) (Installed, error) {
 	if err != nil {
 		return Installed{}, fmt.Errorf("%s does not run: %w", bin, err)
 	}
-	v := versionNumber.FindString(string(out))
+	v := versionIn(tool, string(out))
 	if v == "" {
 		return Installed{}, fmt.Errorf("%s printed no version", bin)
 	}
 	return Installed{Version: v, Path: bin}, nil
 }
 
+var javaVersion = regexp.MustCompile(`version "(\d[^"]*)"`)
+
+// versionIn finds the version in the output of a tool's version command.
+func versionIn(tool, out string) string {
+	if tool != "java" {
+		return versionNumber.FindString(out)
+	}
+	// The first release of a Java version has no dots: version "25".
+	m := javaVersion.FindStringSubmatch(out)
+	if m == nil {
+		return ""
+	}
+	return leadingVersion.FindString(javaName(m[1]))
+}
+
+var oldJava = regexp.MustCompile(`(^|[^\d.])1\.(\d)`)
+
+// javaName turns old names of Java versions, such as 1.8 in ">=1.8", into
+// the current ones, such as 8.
+func javaName(v string) string { return oldJava.ReplaceAllString(v, "$1$2") }
+
+// Require is a requirement stated outside the files Requirements reads.
+func Require(tool, constraint, source string) Requirement {
+	if tool == "java" {
+		constraint = javaName(constraint)
+	}
+	return Requirement{Tool: tool, Constraint: constraint, Source: source}
+}
+
 func venvVersion(cfg string) string {
-	b, err := os.ReadFile(cfg)
+	b, err := readFile(cfg)
 	if err != nil {
 		return ""
 	}
