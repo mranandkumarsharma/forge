@@ -53,7 +53,7 @@ func runDoctor(ctx context.Context, env *Env, args []string) int {
 
 	rep := doctor(ctx)
 	if *asJSON {
-		if err := output.JSON(env.Stdout, "doctor", rep); err != nil {
+		if err := output.JSON(env.Raw, "doctor", rep); err != nil {
 			fmt.Fprintln(env.Stderr, "forge doctor:", err)
 			return ExitFailure
 		}

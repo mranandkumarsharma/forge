@@ -175,3 +175,22 @@ func TestTinyTerminalDoesNotPanic(t *testing.T) {
 		_ = m.render()
 	}
 }
+
+// Every refresh must lead to one next refresh. Pressing r used to add
+// another timer that never ended.
+func TestRefreshKeepsOneTimer(t *testing.T) {
+	m := loaded(t) // the timer after the first result is running
+	first := m.ticks
+	next, cmd := m.Update(keys("r")[0])
+	m = next.(Model)
+	if cmd == nil {
+		t.Fatal("r did not refresh")
+	}
+	m = send(m, resultMsg{res: sample()}) // starts a new timer
+	if _, cmd := m.Update(tickMsg{first}); cmd != nil {
+		t.Error("the old timer still refreshes")
+	}
+	if _, cmd := m.Update(tickMsg{m.ticks}); cmd == nil {
+		t.Error("the new timer does not refresh")
+	}
+}

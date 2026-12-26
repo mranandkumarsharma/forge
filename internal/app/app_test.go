@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -100,5 +101,33 @@ func TestDoctorFailsOnBadConfig(t *testing.T) {
 	code, out, _ := run(t, "doctor")
 	if code != ExitFailure || !strings.Contains(out, "[fail] config") {
 		t.Fatalf("exit %d\n%s", code, out)
+	}
+}
+
+// Names of processes, folders, and containers are chosen by others. In a
+// terminal their control characters would act instead of being shown.
+func TestTextOutputHasNoControlCharacters(t *testing.T) {
+	evil := "x\x1b[2J\u202ey"
+	commands["test-evil"] = command{"", func(_ context.Context, env *Env, args []string) int {
+		if len(args) > 0 {
+			emitJSON(env, "test-evil", evil)
+			return ExitOK
+		}
+		fmt.Fprintf(env.Stdout, "a\t%s\n", evil)
+		fmt.Fprintln(env.Stderr, evil)
+		return ExitOK
+	}}
+	defer delete(commands, "test-evil")
+	_, out, errs := run(t, "test-evil")
+	if out != "a\tx?[2J?y\n" || errs != "x?[2J?y\n" {
+		t.Errorf("out = %q, err = %q", out, errs)
+	}
+	_, out, _ = run(t, "test-evil", "--json")
+	var doc struct{ Data string }
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || doc.Data != evil {
+		t.Errorf("JSON must keep the real name: %q, %v", out, err)
+	}
+	if _, _, errs := run(t, "no\x1b[2Jcommand"); strings.Contains(errs, "\x1b") {
+		t.Errorf("unknown command: %q", errs)
 	}
 }

@@ -70,6 +70,7 @@ type Model struct {
 	err     error
 	updated time.Time
 	loading bool
+	ticks   int // number of the timer that counts
 
 	opts  Options
 	modal modal
@@ -92,7 +93,7 @@ type resultMsg struct {
 	err error
 }
 
-type tickMsg struct{}
+type tickMsg struct{ n int } // n tells the latest timer from older ones
 
 func (m Model) fetch() tea.Cmd {
 	src := m.src
@@ -105,7 +106,8 @@ func (m Model) fetch() tea.Cmd {
 }
 
 func (m Model) tick() tea.Cmd {
-	return tea.Tick(m.interval, func(time.Time) tea.Msg { return tickMsg{} })
+	n := m.ticks
+	return tea.Tick(m.interval, func(time.Time) tea.Msg { return tickMsg{n} })
 }
 
 // Init starts the first collection.
@@ -125,8 +127,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			r := msg.res
 			m.res, m.err, m.updated = &r, nil, time.Now()
 		}
+		m.ticks++ // a manual refresh replaces the timer that was running
 		return m, m.tick()
 	case tickMsg:
+		if msg.n != m.ticks {
+			return m, nil
+		}
 		m.loading = true
 		return m, tea.Batch(m.fetch(), m.loadLogs())
 	case logsMsg:
@@ -135,6 +141,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyPressMsg:
+		if msg.String() == "ctrl+c" {
+			if m.modal.kind == modalRunning {
+				m.modal.stop() // the result shows how far it got
+				return m, nil
+			}
+			return m, tea.Quit
+		}
 		if m.modal.kind != modalNone {
 			return m.modalKey(msg.String())
 		}

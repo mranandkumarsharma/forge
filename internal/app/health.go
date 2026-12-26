@@ -119,7 +119,7 @@ func runExplain(ctx context.Context, env *Env, args []string) int {
 		return ExitFailure
 	}
 	if *asJSON {
-		if err := output.JSON(env.Stdout, "explain", f); err != nil {
+		if err := output.JSON(env.Raw, "explain", f); err != nil {
 			return ExitFailure
 		}
 		return ExitOK

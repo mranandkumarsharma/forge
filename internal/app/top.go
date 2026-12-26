@@ -34,7 +34,7 @@ func runTop(ctx context.Context, env *Env, args []string) int {
 		return ExitUsage
 	}
 	// Without a terminal (pipes, scripts), fall back to a one-shot inspect.
-	out, isFile := env.Stdout.(*os.File)
+	out, isFile := env.Raw.(*os.File)
 	if !isFile || !term.IsTerminal(out.Fd()) {
 		fmt.Fprintln(env.Stderr, "forge top: stdout is not a terminal; showing 'forge inspect' instead")
 		return runInspect(ctx, env, nil)

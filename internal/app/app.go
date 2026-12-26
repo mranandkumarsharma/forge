@@ -8,6 +8,8 @@ import (
 	"io"
 	"runtime/debug"
 	"sort"
+
+	"github.com/mranandkumarsharma/forge/internal/output"
 )
 
 // Exit codes. Stable: scripts may depend on them.
@@ -29,8 +31,9 @@ type command struct {
 
 // Env carries a command's output streams.
 type Env struct {
-	Stdout io.Writer
-	Stderr io.Writer
+	Stdout io.Writer // text; control characters in names are shown as "?"
+	Stderr io.Writer // the same
+	Raw    io.Writer // stdout itself, for JSON and the terminal dashboard
 }
 
 var commands = map[string]command{
@@ -40,7 +43,8 @@ var commands = map[string]command{
 
 // Run executes the CLI with args (excluding the program name) and returns an exit code.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	env := &Env{Stdout: stdout, Stderr: stderr}
+	env := &Env{Stdout: output.Terminal(stdout), Stderr: output.Terminal(stderr), Raw: stdout}
+	stdout, stderr = env.Stdout, env.Stderr
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		usage(stdout)
 		if len(args) == 0 {

@@ -149,3 +149,57 @@ func TestReadOnlyWithoutActor(t *testing.T) {
 	}
 	mustContain(t, m.render(), "read-only")
 }
+
+type slowActor struct {
+	fakeActor
+	ctx chan context.Context
+}
+
+func (a *slowActor) Execute(ctx context.Context, id string) (actions.Result, error) {
+	a.ctx <- ctx
+	<-ctx.Done()
+	return actions.Result{PlanID: id, Steps: []actions.StepResult{{Description: "Start api", Detail: "canceled"}}}, nil
+}
+
+func TestCtrlCInOverlays(t *testing.T) {
+	ctrlC := tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
+	quits := func(m Model) bool {
+		_, cmd := m.Update(ctrlC)
+		if cmd == nil {
+			return false
+		}
+		_, ok := cmd().(tea.QuitMsg)
+		return ok
+	}
+	m, _ := interactive(t, &fakeActor{})
+	for _, k := range []modalKind{modalPreparing, modalConfirm, modalChoose, modalDone, modalError} {
+		m.modal.kind = k
+		if !quits(m) {
+			t.Errorf("overlay %d ignores ctrl+c", k)
+		}
+	}
+	m.modal, m.editing = modal{}, true
+	if !quits(m) {
+		t.Error("ctrl+c while typing a filter is ignored")
+	}
+
+	// A running action is stopped first, so that its end is recorded.
+	a := &slowActor{ctx: make(chan context.Context, 1)}
+	m, _ = interactive(t, &a.fakeActor)
+	m.opts.Actor = a
+	m = press(m, keys("2 x")...)
+	next, cmd := m.Update(keys("y")[0])
+	m = next.(Model)
+	done := make(chan tea.Msg, 1)
+	go func() { done <- cmd() }()
+	<-a.ctx
+	if quits(m) {
+		t.Error("quit in the middle of an action")
+	}
+	select {
+	case msg := <-done:
+		mustContain(t, send(m, msg).render(), "Finished with problems", "canceled")
+	case <-time.After(5 * time.Second):
+		t.Fatal("ctrl+c did not stop the action")
+	}
+}

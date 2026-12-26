@@ -64,6 +64,8 @@ type modal struct {
 
 	choices []choice
 	sel     int
+
+	stop context.CancelFunc // ends a running action
 }
 
 type previewMsg struct {
@@ -100,9 +102,9 @@ func (m Model) execute() (Model, tea.Cmd) {
 	if m.modal.plan.Kind == actions.EnvUp {
 		limit = 30 * time.Minute // each service has its own, shorter limit
 	}
-	m.modal.kind = modalRunning
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	m.modal.kind, m.modal.stop = modalRunning, cancel
 	return m, func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), limit)
 		defer cancel()
 		r, err := actor.Execute(ctx, id)
 		return executedMsg{r, err}
@@ -227,7 +229,7 @@ func (m Model) viewModal() string {
 			fmt.Fprintf(&b, "\n  %s %s\n", severityStyle["warning"].Render("!"), wrap(w, m.width-6, "    "))
 		}
 		if m.modal.kind == modalRunning {
-			b.WriteString("\n  Working…\n")
+			b.WriteString("\n  Working…    ctrl+c stop\n")
 		} else {
 			fmt.Fprintf(&b, "\n  %s confirm    %s cancel\n", styleHeader.Render("y"), styleHeader.Render("n"))
 		}

@@ -47,7 +47,7 @@ func runHistory(ctx context.Context, env *Env, args []string) int {
 		return ExitFailure
 	}
 	if *asJSON {
-		if err := output.JSON(env.Stdout, "history", h); err != nil {
+		if err := output.JSON(env.Raw, "history", h); err != nil {
 			return ExitFailure
 		}
 		return ExitOK

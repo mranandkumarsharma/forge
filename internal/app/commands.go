@@ -21,7 +21,7 @@ func init() {
 
 // emitJSON prints v as the command's JSON document.
 func emitJSON(env *Env, command string, v any) bool {
-	if err := output.JSON(env.Stdout, command, v); err != nil {
+	if err := output.JSON(env.Raw, command, v); err != nil {
 		fmt.Fprintf(env.Stderr, "forge %s: %v\n", command, err)
 		return false
 	}

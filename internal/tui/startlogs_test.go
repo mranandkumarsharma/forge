@@ -110,7 +110,7 @@ func TestLogsFollowOnRefresh(t *testing.T) {
 	m := withOpts(t, Options{Logs: fakeLogs{"id-dev": {PID: 10, RunnableID: "id-dev", Log: log}}, Runnables: runnables("dev")})
 	m = press(m, keys("5 L")...)
 	os.WriteFile(log, []byte("one\ntwo\n"), 0o600)
-	next, cmd := m.Update(tickMsg{})
+	next, cmd := m.Update(tickMsg{m.ticks})
 	m = next.(Model)
 	for _, msg := range cmd().(tea.BatchMsg) {
 		if msg != nil {
