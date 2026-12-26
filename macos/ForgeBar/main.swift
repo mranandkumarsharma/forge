@@ -124,10 +124,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// openDashboard starts `forge dashboard` once and reopens its URL after.
     @objc func openDashboard() {
-        if let url = dashboardURL, dashboard?.isRunning == true {
-            NSWorkspace.shared.open(url)
+        if dashboard?.isRunning == true {
+            // Without a URL it is still starting, and opens the browser itself.
+            if let url = dashboardURL { NSWorkspace.shared.open(url) }
             return
         }
+        dashboardURL = nil // of a dashboard that has ended
         guard let bin = forgeBinary() else {
             alert("forge was not found. Copy it to ~/bin/forge (see the README).")
             return
@@ -139,7 +141,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         p.standardOutput = pipe
         p.standardError = pipe
         pipe.fileHandleForReading.readabilityHandler = { [weak self] h in
-            guard let line = String(data: h.availableData, encoding: .utf8),
+            let data = h.availableData
+            if data.isEmpty { // the dashboard ended; the handler would be called for ever
+                h.readabilityHandler = nil
+                return
+            }
+            guard let line = String(data: data, encoding: .utf8),
                   let r = line.range(of: #"http://127\.0\.0\.1:\d+/#token=[0-9a-f]+"#, options: .regularExpression),
                   let url = URL(string: String(line[r])) else { return }
             DispatchQueue.main.async { self?.dashboardURL = url }

@@ -20,12 +20,13 @@ export function usePoll<T>(path: string | null, intervalMs: number, refreshKey =
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let ctrl: AbortController | undefined;
+    let busy = false; // a request is on its way; it sets the next timer
+    let due = false; // a load was skipped because the page was hidden
 
     const run = async () => {
-      if (document.hidden) {
-        timer = setTimeout(run, intervalMs);
-        return;
-      }
+      due = document.hidden;
+      if (due) return; // onVisible continues
+      busy = true;
       ctrl = new AbortController();
       setState((s) => ({ ...s, stale: true }));
       try {
@@ -34,6 +35,8 @@ export function usePoll<T>(path: string | null, intervalMs: number, refreshKey =
       } catch (e) {
         if (cancelled || (e instanceof DOMException && e.name === "AbortError")) return;
         setState((s) => ({ data: s.data, error: e as Error, stale: false }));
+      } finally {
+        busy = false;
       }
       if (!cancelled && intervalMs > 0) timer = setTimeout(run, intervalMs);
     };
@@ -42,10 +45,9 @@ export function usePoll<T>(path: string | null, intervalMs: number, refreshKey =
     lastPath.current = path;
     run();
     const onVisible = () => {
-      if (!document.hidden && timer !== undefined) {
-        clearTimeout(timer);
-        run();
-      }
+      if (document.hidden || busy || (intervalMs <= 0 && !due)) return;
+      clearTimeout(timer);
+      run();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {

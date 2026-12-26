@@ -30,12 +30,16 @@ const DANGEROUS = new Set(["process.kill", "cleanup", "project.stop"]);
 export function ActionProvider({ children }: { children: ReactNode }) {
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [version, setVersion] = useState(0);
+  const latest = useRef(0); // counts previews asked for and closed
 
   const act = useCallback((req: ActionRequest, onDone?: () => void) => {
+    const mine = ++latest.current;
+    // An answer that comes after the dialog was closed must not reopen it.
+    const show = (p: Phase) => mine === latest.current && setPhase(p);
     setPhase({ kind: "previewing", req });
     postDoc<Plan>("actions/preview", req)
-      .then((plan) => setPhase({ kind: "confirm", plan, onDone }))
-      .catch((e: Error) => setPhase({ kind: "error", message: e.message }));
+      .then((plan) => show({ kind: "confirm", plan, onDone }))
+      .catch((e: Error) => show({ kind: "error", message: e.message }));
   }, []);
 
   const confirm = (plan: Plan, onDone?: () => void) => {
@@ -48,7 +52,10 @@ export function ActionProvider({ children }: { children: ReactNode }) {
       })
       .catch((e: Error) => setPhase({ kind: "error", message: e.message }));
   };
-  const close = () => setPhase({ kind: "idle" });
+  const close = () => {
+    latest.current++;
+    setPhase({ kind: "idle" });
+  };
 
   return (
     <ActionContext.Provider value={{ act, version }}>

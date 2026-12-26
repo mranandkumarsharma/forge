@@ -182,3 +182,20 @@ test("start runs only through the confirmation flow, and logs open in a viewer",
   expect(await screen.findByText("ready on :3100")).toBeTruthy();
   expect(calls.some((c) => c.url.includes("logs?runnable=r1"))).toBe(true);
 });
+
+test("a preview that arrives after closing does not reopen the dialog", async () => {
+  let answer: (r: Response) => void = () => {};
+  vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise((ok) => (answer = ok)));
+  render(
+    <ActionProvider>
+      <Trigger />
+    </ActionProvider>,
+  );
+  fireEvent.click(screen.getByText("stop it"));
+  await screen.findByText("Preparing a preview…");
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  answer(doc("action-preview", plan));
+  await new Promise((r) => setTimeout(r, 20));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
