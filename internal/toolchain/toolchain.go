@@ -184,7 +184,7 @@ func Find(ctx context.Context, tool, dir string) (Installed, error) {
 	cmd := exec.CommandContext(ctx, bin, argv[1:]...)
 	// Version managers pick a version from the directory. GOTOOLCHAIN stops
 	// `go version` from downloading the toolchain go.mod names.
-	cmd.Dir, cmd.Env = dir, append(runner.Environ(), "GOTOOLCHAIN=local")
+	cmd.Dir, cmd.Env = dir, append(runner.ToolEnviron(), "GOTOOLCHAIN=local")
 	out, err := cmd.CombinedOutput() // java prints its version to stderr
 	if err != nil {
 		return Installed{}, fmt.Errorf("%s does not run: %w", bin, err)

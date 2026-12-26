@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 )
@@ -95,7 +96,15 @@ func field(m *yaml.Node, key string) string {
 	return ""
 }
 
+var editing sync.Mutex // two edits at once would lose one of them
+
 func editExpectations(path string, edit func(seq *yaml.Node) error) error {
+	editing.Lock()
+	defer editing.Unlock()
+	// The file is replaced at the end; if it is a link, replace its target.
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		if err := WriteDefault(path); err != nil {
 			return err

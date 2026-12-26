@@ -313,3 +313,19 @@ func TestRepairCopyNeverReplaces(t *testing.T) {
 		t.Error("repairs must not be reachable through Preview, which the API exposes")
 	}
 }
+
+// One program can hold two of the ports. It is stopped once.
+func TestFreePortsStopsAnOwnerOnce(t *testing.T) {
+	p, _, _, res, root := envPlanner(t, "services: {api: {run: ./api, port: 41001}, web: {run: ./web, port: 41002}}")
+	taken := res(func(snap *store.Snapshot) {
+		snap.Processes = []domain.Process{proc(10, 501, "squatter", "/elsewhere")}
+		snap.Listeners = []domain.Listener{{Protocol: domain.TCP, Address: "*", Port: 41001, PID: ip(10)}, {Protocol: domain.TCP, Address: "*", Port: 41002, PID: ip(10)}}
+	})
+	plan, err := p.Preview(context.Background(), Request{Kind: EnvUp, Project: root, FreePorts: true}, taken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(strings.Join(plan.Steps, "\n"), "Stop squatter"); n != 1 {
+		t.Errorf("steps = %q", plan.Steps)
+	}
+}

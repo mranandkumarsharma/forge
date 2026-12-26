@@ -65,6 +65,8 @@ type Server struct {
 	caches homeCaches
 
 	port int // set by Listen; used for Host validation
+
+	writeTimeout time.Duration // per answer; 0 means 90 s
 }
 
 // Listen binds 127.0.0.1:port (0 picks a free port).
@@ -82,10 +84,14 @@ func (s *Server) Port() int { return s.port }
 
 // Serve runs until ctx is cancelled.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	timeout := s.writeTimeout
+	if timeout == 0 {
+		timeout = 90 * time.Second // a cold collection can take a few seconds
+	}
 	srv := &http.Server{
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
-		WriteTimeout:      90 * time.Second, // a cold collection can take a few seconds
+		WriteTimeout:      timeout,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 	}
@@ -339,6 +345,9 @@ func (s *Server) executeAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "actions are disabled")
 		return
 	}
+	// The plan's steps have their own limits; removing Docker images or
+	// starting services can take longer than an ordinary answer may.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 	res, err := s.Planner.Execute(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeActionError(w, err)

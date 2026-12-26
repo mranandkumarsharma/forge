@@ -51,13 +51,21 @@ func (c *client) get(ctx context.Context, path string, out any) error {
 	body := io.LimitReader(resp.Body, maxBody)
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(body, 512))
-		return fmt.Errorf("GET %s: %s: %s", path, resp.Status, msg)
+		return &statusError{resp.StatusCode, fmt.Sprintf("GET %s: %s: %s", path, resp.Status, msg)}
 	}
 	if err := json.NewDecoder(body).Decode(out); err != nil {
 		return fmt.Errorf("GET %s: decoding: %w", path, err)
 	}
 	return nil
 }
+
+// statusError is an answer from the engine other than 200 OK.
+type statusError struct {
+	code int
+	msg  string
+}
+
+func (e *statusError) Error() string { return e.msg }
 
 // classifyDial maps socket errors to domain sentinels.
 func classifyDial(err error) error {

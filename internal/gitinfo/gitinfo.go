@@ -50,9 +50,13 @@ func Branch(root string) (branch string, detached bool) {
 	return "", false
 }
 
+// DefaultTTL is how long a count is reused: a page that refreshes every two
+// seconds must not run git each time.
+const DefaultTTL = 10 * time.Second
+
 // Cache memoizes change counts, which need `git status`.
 type Cache struct {
-	TTL time.Duration
+	TTL time.Duration // 0 means DefaultTTL
 	mu  sync.Mutex
 	m   map[string]entry
 }
@@ -68,7 +72,11 @@ func (c *Cache) Changes(ctx context.Context, root string) *int {
 	if c.m == nil {
 		c.m = map[string]entry{}
 	}
-	if e, ok := c.m[root]; ok && time.Since(e.at) < c.TTL {
+	ttl := c.TTL
+	if ttl == 0 {
+		ttl = DefaultTTL
+	}
+	if e, ok := c.m[root]; ok && time.Since(e.at) < ttl {
 		c.mu.Unlock()
 		return e.changes
 	}

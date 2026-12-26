@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -102,7 +103,12 @@ func (p *Planner) previewUp(ctx context.Context, req Request, res live.Result) (
 			if err != nil {
 				return Plan{}, err
 			}
-			steps = append(steps, free...)
+			for _, st := range free {
+				// One program can hold several of the ports: stop it once.
+				if !slices.ContainsFunc(steps, func(s step) bool { return s.describe == st.describe }) {
+					steps = append(steps, st)
+				}
+			}
 			warns = append(warns, fmt.Sprintf("%s needs port %d, so what holds it now will be stopped.", svc.Name, svc.Port))
 		}
 	}

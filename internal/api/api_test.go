@@ -20,7 +20,7 @@ import (
 )
 
 // startServer runs a server backed by a fake analysis and a real store.
-func startServer(t *testing.T) (*Server, string) {
+func startServer(t *testing.T, mods ...func(*Server)) (*Server, string) {
 	t.Helper()
 	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "forge.db"))
 	if err != nil {
@@ -39,6 +39,9 @@ func startServer(t *testing.T) (*Server, string) {
 		return engine.Analysis{Snap: snap, Graph: engine.Correlate(snap)}, nil
 	}
 	s := &Server{Live: svc, Store: st, Token: "secret-token", Version: "test"}
+	for _, m := range mods {
+		m(s)
+	}
 	ln, err := s.Listen(0)
 	if err != nil {
 		t.Fatal(err)

@@ -127,9 +127,9 @@ func (s *Server) buildHome(r *http.Request, res live.Result) Home {
 		}
 	}
 
-	pidsRunning := map[int]bool{}
+	running := map[int]int64{} // PID -> start time: PIDs are reused
 	for _, p := range res.Snap.Processes {
-		pidsRunning[p.PID] = true
+		running[p.PID] = p.StartTime.UnixMilli()
 	}
 	usage := store.UsageByProject(store.Snapshot{Processes: res.Snap.Processes, Relationships: res.Graph.Relationships})
 	cards := make([]ProjectCard, 0, len(views))
@@ -144,7 +144,7 @@ func (s *Server) buildHome(r *http.Request, res live.Result) Home {
 			if s.Runner != nil {
 				if st, ok := s.Runner.ForRunnable(rn.ID); ok {
 					rv.HasLog = true
-					if st.PID > 0 && pidsRunning[st.PID] {
+					if start, ok := running[st.PID]; ok && st.StartMS != 0 && start == st.StartMS {
 						rv.RunningPID = st.PID
 					}
 				}

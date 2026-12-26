@@ -39,7 +39,7 @@ func TestBranchAndChanges(t *testing.T) {
 	if n := c.Changes(context.Background(), dir); *n != 0 {
 		t.Error("cache not used within TTL")
 	}
-	c.TTL = 0
+	c.TTL = time.Nanosecond
 	if n := c.Changes(context.Background(), dir); n == nil || *n != 1 {
 		t.Errorf("changes = %v, want 1", n)
 	}

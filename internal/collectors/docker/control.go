@@ -2,7 +2,9 @@ package docker
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 )
 
@@ -38,7 +40,11 @@ func (c *Control) ContainerExists(ctx context.Context, id string) (bool, error) 
 		ID string `json:"Id"`
 	}
 	if err := cl.get(ctx, "/containers/"+url.PathEscape(id)+"/json", &in); err != nil {
-		return false, nil
+		var status *statusError
+		if errors.As(err, &status) && status.code == http.StatusNotFound {
+			return false, nil
+		}
+		return false, err
 	}
 	return in.ID == id, nil
 }

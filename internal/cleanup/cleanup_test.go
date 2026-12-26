@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mranandkumarsharma/forge/internal/actions"
 	"github.com/mranandkumarsharma/forge/internal/collectors/docker"
@@ -122,5 +123,33 @@ func TestDockerCandidates(t *testing.T) {
 	}
 	if cs[2].Kind != KindBuildCache || cs[2].Bytes != 70 {
 		t.Errorf("build cache = %+v", cs[2])
+	}
+}
+
+// macOS can refuse access to the Trash. That is an error to report, not a
+// name to try again for ever.
+func TestTrashWithoutPermission(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can read everything")
+	}
+	home := t.TempDir()
+	dir := filepath.Join(home, "proj", "node_modules")
+	fill(t, dir, 10)
+	trash := filepath.Join(home, ".Trash")
+	os.Mkdir(trash, 0o000)
+	t.Cleanup(func() { os.Chmod(trash, 0o700) })
+	done := make(chan error, 1)
+	go func() { _, err := Trash(home, dir); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("no error")
+		}
+		if _, err := os.Stat(dir); err != nil {
+			t.Errorf("the folder is gone: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		os.Chmod(trash, 0o700) // let the loop end
+		t.Fatal("Trash never returned")
 	}
 }

@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+
+	"github.com/mranandkumarsharma/forge/internal/output"
 )
 
 // ContainerLogs returns the last lines of a container's output (read-only).
@@ -34,7 +36,7 @@ func (c *Control) ContainerLogs(ctx context.Context, id string, tail int) (strin
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("container logs: %s: %s", resp.Status, bytes.TrimSpace(b))
 	}
-	return Demux(b), nil
+	return output.Plain(Demux(b)), nil
 }
 
 // Demux decodes Docker's multiplexed log stream (8-byte frame headers:
@@ -42,17 +44,15 @@ func (c *Control) ContainerLogs(ctx context.Context, id string, tail int) (strin
 // is not multiplexed and is returned as is.
 func Demux(b []byte) string {
 	var out bytes.Buffer
+	framed := false
 	for len(b) >= 8 && b[0] <= 2 && b[1] == 0 && b[2] == 0 && b[3] == 0 {
 		n := int(binary.BigEndian.Uint32(b[4:8]))
-		if 8+n > len(b) {
-			break
-		}
-		out.Write(b[8 : 8+n])
-		b = b[8+n:]
+		end := min(8+n, len(b)) // the last frame can be cut short
+		out.Write(b[8:end])
+		b, framed = b[end:], true
 	}
-	if out.Len() == 0 {
+	if !framed {
 		return string(b)
 	}
-	out.Write(b) // any trailing non-frame bytes
-	return out.String()
+	return out.String() // what is left is part of a header
 }

@@ -6,6 +6,8 @@ package runner
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,12 +17,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/mranandkumarsharma/forge/internal/discover"
+	"github.com/mranandkumarsharma/forge/internal/output"
 )
 
 // Started is a process Forge launched.
@@ -55,14 +59,28 @@ var extraPath = []string{"/opt/homebrew/bin", "/usr/local/bin", "$HOME/.bun/bin"
 
 // Environ is the environment started commands get: Forge's own, with common
 // tool locations added to PATH.
-func Environ() []string {
-	path := os.Getenv("PATH")
-	for _, d := range extraPath {
-		d = os.ExpandEnv(d)
-		if !strings.Contains(":"+path+":", ":"+d+":") {
-			path += ":" + d
+func Environ() []string { return environ(filepath.SplitList(os.Getenv("PATH"))) }
+
+// ToolEnviron is Environ without PATH entries that depend on the current
+// folder, such as "." or "node_modules/.bin". It is for commands Forge runs
+// itself: in a project's folder those entries would find the project's files.
+func ToolEnviron() []string {
+	var dirs []string
+	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
+		if filepath.IsAbs(d) {
+			dirs = append(dirs, d)
 		}
 	}
+	return environ(dirs)
+}
+
+func environ(dirs []string) []string {
+	for _, d := range extraPath {
+		if d = os.ExpandEnv(d); !slices.Contains(dirs, d) {
+			dirs = append(dirs, d)
+		}
+	}
+	path := strings.Join(dirs, ":")
 	out := []string{}
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "PATH=") {
@@ -72,7 +90,8 @@ func Environ() []string {
 	return append(out, "PATH="+path)
 }
 
-// LookPath finds a command using the augmented PATH.
+// LookPath finds a command using the augmented PATH. Like a shell started
+// elsewhere, it never finds a file through the current folder.
 func LookPath(name string) (string, error) {
 	if strings.Contains(name, "/") {
 		if _, err := os.Stat(name); err != nil {
@@ -80,7 +99,7 @@ func LookPath(name string) (string, error) {
 		}
 		return name, nil
 	}
-	for _, kv := range Environ() {
+	for _, kv := range ToolEnviron() {
 		if p, ok := strings.CutPrefix(kv, "PATH="); ok {
 			for _, dir := range filepath.SplitList(p) {
 				full := filepath.Join(dir, name)
@@ -103,15 +122,21 @@ func Succeeds(ctx context.Context, argv ...string) bool {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, argv[1:]...)
-	cmd.Env = Environ()
+	cmd.Env = ToolEnviron()
 	return cmd.Run() == nil
 }
 
-// LogPath is where a runnable's output goes.
+// LogPath is where a runnable's output goes. The number tells projects
+// apart whose folders have the same name.
 func (r *Runner) LogPath(rn discover.Runnable) string {
 	safe := regexp.MustCompile(`[^A-Za-z0-9._-]+`).ReplaceAllString(filepath.Base(rn.Project)+"-"+rn.Name, "_")
-	return filepath.Join(r.LogDir, safe+".log")
+	sum := sha256.Sum256([]byte(rn.Project))
+	return filepath.Join(r.LogDir, safe+"-"+hex.EncodeToString(sum[:4])+".log")
 }
+
+// maxLog is the size at which a log is set aside when its command starts
+// again. One earlier file is kept.
+const maxLog = 10 << 20
 
 // Start runs rn. Process runnables are detached (own session) and must stay
 // up for Settle; compose runnables run to completion (`up -d` returns).
@@ -127,6 +152,11 @@ func (r *Runner) Start(ctx context.Context, rn discover.Runnable) (Started, erro
 		return Started{}, err
 	}
 	logPath := r.LogPath(rn)
+	if info, err := os.Stat(logPath); err == nil && info.Size() > maxLog {
+		if err := os.Rename(logPath, logPath+".old"); err != nil {
+			return Started{}, err
+		}
+	}
 	logf, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		return Started{}, err
@@ -212,7 +242,10 @@ func (r *Runner) record(st Started) error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return err
 	}
-	all, _ := r.load()
+	all, err := r.load()
+	if err != nil {
+		return err // writing now would lose what is recorded there
+	}
 	all = append(all, st)
 	if len(all) > 200 {
 		all = all[len(all)-200:]
@@ -243,14 +276,19 @@ func (r *Runner) load() ([]Started, error) {
 	return all, nil
 }
 
-// ForPID returns the most recent start record for pid, if Forge started it.
+// ForPID returns the most recent start record for pid, if Forge started it
+// and the number has not been given to another process since.
 func (r *Runner) ForPID(pid int) (Started, bool) {
+	var start int64 // of the process that has the number now; 0 if none
+	if r.ProcessStart != nil {
+		start, _ = r.ProcessStart(pid)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	all, _ := r.load()
 	for i := len(all) - 1; i >= 0; i-- {
 		if all[i].PID == pid {
-			return all[i], true
+			return all[i], start == 0 || start == all[i].StartMS
 		}
 	}
 	return Started{}, false
@@ -285,8 +323,6 @@ func LastOutput(path string) string {
 	return text
 }
 
-var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07`)
-
 // Tail returns the last maxBytes of a log file as plain text (color codes
 // removed, starting at a line boundary).
 func Tail(path string, maxBytes int64) string {
@@ -309,5 +345,5 @@ func Tail(path string, maxBytes int64) string {
 			b = b[i+1:]
 		}
 	}
-	return ansi.ReplaceAllString(string(b), "")
+	return output.Plain(string(b))
 }

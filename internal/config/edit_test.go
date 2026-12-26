@@ -85,3 +85,23 @@ func TestSetExpectationURL(t *testing.T) {
 		t.Error("url not cleared")
 	}
 }
+
+// Many people keep their settings in one folder and link to them. The link
+// must stay, and the edit must reach the real file.
+func TestEditKeepsALinkedConfig(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "dotfiles", "forge.yaml")
+	os.MkdirAll(filepath.Dir(real), 0o700)
+	os.WriteFile(real, []byte("version: 1\n# my note\n"), 0o600)
+	link := filepath.Join(dir, "config.yaml")
+	os.Symlink(real, link)
+	if err := AddExpectation(link, Expectation{Name: "web", Port: 3000}); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the link was replaced by a file: %v %v", info.Mode(), err)
+	}
+	if b, _ := os.ReadFile(real); !strings.Contains(string(b), "web") || !strings.Contains(string(b), "# my note") {
+		t.Errorf("linked file = %q", b)
+	}
+}

@@ -4,7 +4,6 @@
 package report
 
 import (
-	"fmt"
 	"os/user"
 	"sort"
 	"strconv"
@@ -327,9 +326,13 @@ func BuildProjects(snap store.Snapshot, g correlate.Graph, id int64, roots []str
 			}
 		}
 	}
-	seenPort := map[string]bool{}
+	type rootPort struct {
+		root string
+		port int
+	}
+	seenPort := map[rootPort]bool{}
 	addPort := func(root string, port int) {
-		k := fmt.Sprint(root, port)
+		k := rootPort{root, port}
 		if v := byRoot[root]; v != nil && !seenPort[k] {
 			seenPort[k] = true
 			v.Ports = append(v.Ports, port)

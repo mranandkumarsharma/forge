@@ -72,3 +72,87 @@ func TestTailStartsAtLineBoundary(t *testing.T) {
 		t.Errorf("tail = %q", tail)
 	}
 }
+
+// Two projects can have folders with the same name. Their output must not
+// end up in one file, where one would be shown as the other's.
+func TestLogsOfSameNamedProjects(t *testing.T) {
+	r := newRunner(t)
+	a := r.LogPath(discover.Runnable{Project: "/work/shop", Name: "dev"})
+	b := r.LogPath(discover.Runnable{Project: "/old/shop", Name: "dev"})
+	if a == b {
+		t.Errorf("both write to %s", a)
+	}
+	if a != r.LogPath(discover.Runnable{Project: "/work/shop", Name: "dev"}) {
+		t.Error("the path changes between starts")
+	}
+}
+
+// A command that is started again and again must not fill the disk.
+func TestOldOutputIsReplaced(t *testing.T) {
+	r := newRunner(t)
+	rn := discover.Runnable{ID: "x", Project: t.TempDir(), Name: "task", Kind: discover.KindTask, Argv: []string{"/bin/echo", "new output"}, Display: "echo"}
+	path := r.LogPath(rn)
+	os.MkdirAll(filepath.Dir(path), 0o700)
+	old := strings.Repeat("old output\n", maxLog/10)
+	os.WriteFile(path, []byte(old), 0o600)
+	for range 2 {
+		if _, err := r.Start(context.Background(), rn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || len(b) > 1000 || strings.Count(string(b), "new output") != 2 {
+		t.Errorf("log holds %d bytes, err %v", len(b), err)
+	}
+	if b, _ := os.ReadFile(path + ".old"); string(b) != old {
+		t.Errorf("the previous output was not kept (%d bytes)", len(b))
+	}
+}
+
+// If the list of started processes cannot be read, writing a new one would
+// lose the record of what is still running.
+func TestUnreadableRegistryIsKept(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can read everything")
+	}
+	r := newRunner(t)
+	os.MkdirAll(filepath.Dir(r.Registry), 0o700)
+	os.WriteFile(r.Registry, []byte(`[{"pid": 1234}]`), 0o600)
+	os.Chmod(r.Registry, 0)
+	if err := r.record(Started{PID: 5}); err == nil {
+		t.Error("no error")
+	}
+	os.Chmod(r.Registry, 0o600)
+	if _, ok := r.ForPID(1234); !ok {
+		t.Error("the earlier record was lost")
+	}
+}
+
+// An empty or relative PATH entry means "the current folder": looking there
+// would run a file from the project instead of the real tool.
+func TestLookPathSkipsRelativeFolders(t *testing.T) {
+	dir, tools := t.TempDir(), t.TempDir()
+	for _, d := range []string{dir, tools} {
+		os.WriteFile(filepath.Join(d, "forge-test-tool"), []byte("#!/bin/sh\n"), 0o700)
+	}
+	t.Chdir(dir)
+	for _, path := range []string{"", ":" + tools, ".:" + tools, tools + ":"} {
+		t.Setenv("PATH", path)
+		got, err := LookPath("forge-test-tool")
+		if path == "" && err == nil || path != "" && got != filepath.Join(tools, "forge-test-tool") {
+			t.Errorf("PATH=%q: found %q, %v", path, got, err)
+		}
+	}
+	t.Setenv("PATH", "")
+	for _, kv := range Environ() {
+		if strings.HasPrefix(kv, "PATH=:") {
+			t.Errorf("Forge added the current folder: %s", kv)
+		}
+	}
+	t.Setenv("PATH", "node_modules/.bin:/usr/bin::/bin")
+	for _, kv := range ToolEnviron() {
+		if p, ok := strings.CutPrefix(kv, "PATH="); ok && !strings.HasPrefix(p, "/usr/bin:/bin:") {
+			t.Errorf("PATH for tools = %q", p)
+		}
+	}
+}

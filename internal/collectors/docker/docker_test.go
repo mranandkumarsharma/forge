@@ -307,3 +307,44 @@ func TestDemux(t *testing.T) {
 		t.Errorf("tty = %q", got)
 	}
 }
+
+func TestDemuxOfACutStream(t *testing.T) {
+	frame := func(s string) []byte { return append([]byte{1, 0, 0, 0, 0, 0, 0, byte(len(s))}, s...) }
+	whole := append(frame("first\n"), frame("second line\n")...)
+	if got := Demux(whole[:len(whole)-6]); got != "first\nsecond" {
+		t.Errorf("cut inside a frame: %q", got)
+	}
+	if got := Demux(append(frame("first\n"), 2, 0, 0)); got != "first\n" {
+		t.Errorf("cut inside a header: %q", got)
+	}
+	if got := Demux([]byte("plain terminal output\n")); got != "plain terminal output\n" {
+		t.Errorf("terminal output: %q", got)
+	}
+	if got := Demux(append(frame(""), frame("x")...)); got != "x" {
+		t.Errorf("empty first frame: %q", got)
+	}
+}
+
+// "No longer exists" is only true when the engine says so.
+func TestContainerExists(t *testing.T) {
+	sock := startEngine(t, &fakeEngine{routes: map[string]string{"/containers/aaa/json": `{"Id":"aaa"}`}})
+	c := &Control{resolve: func() (Endpoint, error) { return Endpoint{Host: "unix://" + sock}, nil }}
+	if ok, err := c.ContainerExists(context.Background(), "aaa"); !ok || err != nil {
+		t.Errorf("existing container: %v %v", ok, err)
+	}
+	if ok, err := c.ContainerExists(context.Background(), "bbb"); ok || err != nil {
+		t.Errorf("missing container: %v %v", ok, err)
+	}
+	gone := &Control{resolve: func() (Endpoint, error) { return Endpoint{Host: "unix://" + sock + "x"}, nil }}
+	if _, err := gone.ContainerExists(context.Background(), "aaa"); err == nil {
+		t.Error("a stopped engine was reported as a missing container")
+	}
+}
+
+func TestContainerLogsArePlainText(t *testing.T) {
+	sock := startEngine(t, &fakeEngine{routes: map[string]string{"/containers/aaa/logs?stderr=1&stdout=1&tail=5": "\x1b[32mready\x1b[0m\x1b]0;x\x07\r\n"}})
+	c := &Control{resolve: func() (Endpoint, error) { return Endpoint{Host: "unix://" + sock}, nil }}
+	if got, err := c.ContainerLogs(context.Background(), "aaa", 5); err != nil || got != "ready\n" {
+		t.Errorf("logs = %q, %v", got, err)
+	}
+}

@@ -252,8 +252,12 @@ func Trash(home, path string) (string, error) {
 	}
 	dest := filepath.Join(trash, base)
 	for i := 2; ; i++ {
-		if _, err := os.Lstat(dest); errors.Is(err, fs.ErrNotExist) {
+		_, err := os.Lstat(dest)
+		if errors.Is(err, fs.ErrNotExist) {
 			break
+		}
+		if err != nil {
+			return "", fmt.Errorf("the Trash is not accessible: %w", err)
 		}
 		dest = filepath.Join(trash, fmt.Sprintf("%s %d", base, i))
 	}
