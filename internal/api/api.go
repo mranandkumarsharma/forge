@@ -383,6 +383,7 @@ func (s *Server) cleanupScan(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "cleanup is disabled")
 		return
 	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{}) // a scan has its own limits
 	res, err := s.Live.Current(r.Context())
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error())

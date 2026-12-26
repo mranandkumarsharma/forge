@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mranandkumarsharma/forge/internal/actions"
+	"github.com/mranandkumarsharma/forge/internal/cleanup"
 	"github.com/mranandkumarsharma/forge/internal/config"
 	"github.com/mranandkumarsharma/forge/internal/discover"
 	"github.com/mranandkumarsharma/forge/internal/domain"
@@ -105,5 +106,22 @@ func TestSlowActionStillAnswers(t *testing.T) {
 	resp, body := post(t, base+"/api/v1/actions/"+env.Data.ID+"/execute", "application/json", struct{}{})
 	if resp.StatusCode != 200 || !strings.Contains(body, "removed slowly") {
 		t.Errorf("slow action: %d %s", resp.StatusCode, body)
+	}
+}
+
+// Measuring many project folders can take longer than an ordinary answer.
+func TestSlowScanStillAnswers(t *testing.T) {
+	_, base := startServer(t, func(s *Server) {
+		s.writeTimeout = 200 * time.Millisecond
+		s.Scanner = &cleanup.Scanner{Home: t.TempDir()}
+		analyze := s.Live.Analyze
+		s.Live.Analyze = func(ctx context.Context, cfg config.Config, st *store.Store, cmd string, o engine.Options) (engine.Analysis, error) {
+			time.Sleep(500 * time.Millisecond)
+			return analyze(ctx, cfg, st, cmd, o)
+		}
+	})
+	resp, body := post(t, base+"/api/v1/cleanup/scan", "application/json", struct{}{})
+	if resp.StatusCode != 200 {
+		t.Errorf("slow scan: %d %s", resp.StatusCode, body)
 	}
 }
